@@ -1,0 +1,1526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LBR — Interactive Android UI Prototype</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    /* Scoped phone screen themes — never overrides host :root variables */
+    #phone-screen[data-theme="dark"] {
+      --p-bg: #090B10;
+      --p-surface: #121620;
+      --p-card: #1B2130;
+      --p-card-2: #232B3E;
+      --p-border: #2A3246;
+      --p-text: #F3F5FA;
+      --p-muted: #9BA6BC;
+      --p-map-bg: #0C1018;
+      --p-map-road: #1F283A;
+      --p-map-block: #121826;
+      --p-map-water: #0D1D2E;
+      --p-scrim: rgba(4, 6, 10, 0.72);
+    }
+    #phone-screen[data-theme="light"] {
+      --p-bg: #F6F7FB;
+      --p-surface: #FFFFFF;
+      --p-card: #EEF1F7;
+      --p-card-2: #E2E7F2;
+      --p-border: #D2DAE9;
+      --p-text: #111622;
+      --p-muted: #536079;
+      --p-map-bg: #E7ECF5;
+      --p-map-road: #FFFFFF;
+      --p-map-block: #D9E1EF;
+      --p-map-water: #C8DDF4;
+      --p-scrim: rgba(17, 22, 34, 0.45);
+    }
+    #phone-screen {
+      --p-accent: #8B5CF6;
+      --p-accent-soft: rgba(139, 92, 246, 0.18);
+      --p-accent-ring: rgba(139, 92, 246, 0.35);
+      --p-ok: #10B981;
+      --p-ok-soft: rgba(16, 185, 129, 0.16);
+      --p-warn: #F59E0B;
+      --p-warn-soft: rgba(245, 158, 11, 0.16);
+      --p-care: #FB7185;
+      --p-care-soft: rgba(251, 113, 133, 0.16);
+      background-color: var(--p-bg);
+      color: var(--p-text);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .p-surface { background-color: var(--p-surface); }
+    .p-card { background-color: var(--p-card); border-color: var(--p-border); }
+    .p-card-2 { background-color: var(--p-card-2); border-color: var(--p-border); }
+    .p-border { border-color: var(--p-border); }
+    .p-text { color: var(--p-text); }
+    .p-muted { color: var(--p-muted); }
+    .p-accent-bg { background-color: var(--p-accent); color: #FFFFFF; }
+    .p-accent-text { color: var(--p-accent); }
+    .p-accent-soft { background-color: var(--p-accent-soft); color: var(--p-accent); border-color: var(--p-accent-ring); }
+    .p-ok-soft { background-color: var(--p-ok-soft); color: var(--p-ok); }
+    .p-warn-soft { background-color: var(--p-warn-soft); color: var(--p-warn); }
+    .p-care-soft { background-color: var(--p-care-soft); color: var(--p-care); }
+
+    .p-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
+    .p-scroll::-webkit-scrollbar-thumb { background: var(--p-border); border-radius: 999px; }
+    .p-scroll::-webkit-scrollbar-track { background: transparent; }
+
+    @keyframes fabPulse {
+      0%, 100% { box-shadow: 0 0 0 0 var(--p-accent-ring), 0 8px 22px -6px var(--p-accent); }
+      50% { box-shadow: 0 0 0 8px rgba(139, 92, 246, 0), 0 10px 26px -4px var(--p-accent); }
+    }
+    .fab-glow { animation: fabPulse 2.4s ease-in-out infinite; }
+
+    @keyframes sheetSlide {
+      from { transform: translateY(28px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .sheet-enter { animation: sheetSlide 0.22s ease-out; }
+
+    @keyframes bannerDrop {
+      from { transform: translateY(-20px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .banner-enter { animation: bannerDrop 0.25s ease-out; }
+
+    @keyframes waveBounce {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .wave-bar {
+      width: 4px;
+      height: 26px;
+      border-radius: 999px;
+      background-color: var(--p-accent);
+      transform-origin: center;
+      animation: waveBounce 0.9s ease-in-out infinite;
+    }
+    .wave-paused { animation-play-state: paused; transform: scaleY(0.3); opacity: 0.45; }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    input[type="range"].accent-slider {
+      accent-color: var(--p-accent);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-4 py-5 flex flex-col lg:flex-row gap-6 items-start justify-center">
+
+    <!-- LEFT WORKBENCH: SIMULATOR & CUSTOMIZATION CONTROLS -->
+    <aside class="w-full lg:w-[340px] shrink-0 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-5">
+      <div class="space-y-1">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-2.5 w-2.5 rounded-full bg-[var(--primary)]"></span>
+          <h1 class="text-base font-semibold tracking-tight text-[var(--foreground)]">LBR Interactive Prototype</h1>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+          Phase 2 clickable Material 3 mockup. Test your companion identity, dark/light themes, map rings, Gemini Live voice creator, and geofence pop-up flows.
+        </p>
+      </div>
+
+      <!-- Theme Switch -->
+      <div class="space-y-2">
+        <div class="text-xs font-medium text-[var(--muted-foreground)] uppercase tracking-wider">Phone Theme</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-theme-dark" type="button" class="px-3 py-2 rounded-xl border text-xs font-medium transition cursor-pointer">
+            OLED Dark
+          </button>
+          <button id="btn-theme-light" type="button" class="px-3 py-2 rounded-xl border text-xs font-medium transition cursor-pointer">
+            Light M3
+          </button>
+        </div>
+      </div>
+
+      <!-- Companion Identity -->
+      <div class="space-y-3 pt-3 border-t border-[var(--border)]">
+        <div class="text-xs font-medium text-[var(--muted-foreground)] uppercase tracking-wider">Companion Identity</div>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="block space-y-1">
+            <span class="text-xs text-[var(--muted-foreground)]">Companion Name</span>
+            <input id="input-companion-name" type="text" maxlength="16" value="Nadia"
+              class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-xs text-[var(--muted-foreground)]">Your Nickname</span>
+            <input id="input-user-nick" type="text" maxlength="16" value="Ruu"
+              class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+          </label>
+        </div>
+        <div class="space-y-1.5">
+          <span class="text-xs text-[var(--muted-foreground)]">Accent Color</span>
+          <div id="accent-swatches" class="flex items-center gap-2.5">
+            <button type="button" data-accent="#8B5CF6" title="Electric Violet" class="h-7 w-7 rounded-full cursor-pointer transition ring-2 ring-offset-2 ring-offset-[var(--card)]" style="background:#8B5CF6"></button>
+            <button type="button" data-accent="#06B6D4" title="Cyan Mint" class="h-7 w-7 rounded-full cursor-pointer transition" style="background:#06B6D4"></button>
+            <button type="button" data-accent="#F43F5E" title="Warm Rose" class="h-7 w-7 rounded-full cursor-pointer transition" style="background:#F43F5E"></button>
+            <button type="button" data-accent="#F59E0B" title="Amber Gold" class="h-7 w-7 rounded-full cursor-pointer transition" style="background:#F59E0B"></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Context Toggles -->
+      <div class="space-y-2.5 pt-3 border-t border-[var(--border)]">
+        <div class="text-xs font-medium text-[var(--muted-foreground)] uppercase tracking-wider">Live Context (AND-Gate)</div>
+        <label class="flex items-center justify-between gap-2 cursor-pointer py-1">
+          <span class="text-xs text-[var(--foreground)]">TWS Earbuds Connected</span>
+          <input id="toggle-tws" type="checkbox" checked class="h-4 w-4 accent-[var(--primary)] cursor-pointer" />
+        </label>
+        <label class="flex items-center justify-between gap-2 cursor-pointer py-1">
+          <span class="text-xs text-[var(--foreground)]">Outside Home/Work &amp; Moving</span>
+          <input id="toggle-moving" type="checkbox" class="h-4 w-4 accent-[var(--primary)] cursor-pointer" />
+        </label>
+        <label class="flex items-center justify-between gap-2 cursor-pointer py-1">
+          <span class="text-xs text-[var(--foreground)]">Active Phone / WA Call</span>
+          <input id="toggle-call" type="checkbox" class="h-4 w-4 accent-[var(--primary)] cursor-pointer" />
+        </label>
+      </div>
+
+      <!-- Geofence & Companion Trigger Simulators -->
+      <div class="space-y-2 pt-3 border-t border-[var(--border)]">
+        <div class="text-xs font-medium text-[var(--muted-foreground)] uppercase tracking-wider">Simulate Background Triggers</div>
+        <div class="grid grid-cols-1 gap-2">
+          <button id="sim-outer" type="button" class="w-full text-left px-3 py-2.5 rounded-xl bg-[var(--background)] hover:opacity-90 border border-[var(--border)] transition cursor-pointer flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-[var(--foreground)]">Outer Ring (500 m · Live AI)</span>
+            <span class="text-xs text-[var(--muted-foreground)]">Pop-Up</span>
+          </button>
+          <button id="sim-inner" type="button" class="w-full text-left px-3 py-2.5 rounded-xl bg-[var(--background)] hover:opacity-90 border border-[var(--border)] transition cursor-pointer flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-[var(--foreground)]">Inner Ring (150 m · Escape Plan)</span>
+            <span class="text-xs text-[var(--muted-foreground)]">&lt; 50 ms</span>
+          </button>
+          <button id="sim-exit" type="button" class="w-full text-left px-3 py-2.5 rounded-xl bg-[var(--background)] hover:opacity-90 border border-[var(--border)] transition cursor-pointer flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-[var(--foreground)]">Outer Exit (Unfinished Task)</span>
+            <span class="text-xs text-[var(--muted-foreground)]">Warning</span>
+          </button>
+          <button id="sim-care" type="button" class="w-full text-left px-3 py-2.5 rounded-xl bg-[var(--background)] hover:opacity-90 border border-[var(--border)] transition cursor-pointer flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-[var(--foreground)]">Care Nudge (No Active Task)</span>
+            <span class="text-xs text-[var(--muted-foreground)]">Banner</span>
+          </button>
+        </div>
+      </div>
+
+      <p class="text-xs text-[var(--muted-foreground)] pt-2 border-t border-[var(--border)] leading-relaxed">
+        Every control inside the phone works — switch tabs, check off items, tap <strong>Done</strong> with unchecked items for Carry-Over, resize Map rings, test the pulsing mic FAB, or simulate the Supertonic 3 download in Settings.
+      </p>
+    </aside>
+
+    <!-- RIGHT STAGE: ANDROID PHONE PROTOTYPE -->
+    <main class="w-full flex-1 flex justify-center">
+      <div class="w-full max-w-[392px] rounded-[40px] p-2.5 bg-[#050608] border border-[var(--border)] shadow-2xl">
+        <div id="phone-screen" data-theme="dark" class="rounded-[30px] h-[748px] w-full overflow-hidden relative flex flex-col border border-[var(--border)]">
+
+          <!-- Android Status Bar -->
+          <div class="px-5 pt-2.5 pb-1.5 flex items-center justify-between shrink-0 p-surface select-none">
+            <span class="text-xs font-semibold tabular-nums p-text">09:41</span>
+            <div class="h-3 w-3 rounded-full bg-black/80 border border-white/10"></div>
+            <div class="flex items-center gap-1.5 p-muted">
+              <span id="status-tws-icon" title="TWS Connected" class="inline-flex items-center gap-0.5 text-xs font-medium p-accent-text">
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+              </span>
+              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/></svg>
+            </div>
+          </div>
+
+          <!-- Non-Intrusive Top Banner (Care Nudge / Toasts) -->
+          <div id="banner-layer" class="absolute top-10 left-3 right-3 z-40 pointer-events-none flex flex-col gap-2"></div>
+
+          <!-- Active Tab Viewport -->
+          <div id="tab-viewport" class="flex-1 overflow-y-auto p-scroll relative"></div>
+
+          <!-- Floating Action Cluster (Tasks tab only) -->
+          <div id="fab-cluster" class="absolute right-4 bottom-20 z-20 flex flex-col items-end gap-2.5">
+            <button id="btn-manual-add" type="button" title="Quick manual task"
+              class="h-11 w-11 rounded-2xl p-card border shadow-lg flex items-center justify-center cursor-pointer hover:opacity-90 transition p-text">
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button id="btn-live-fab" type="button" title="Talk to create reminder (Gemini Live)"
+              class="h-14 w-14 rounded-2xl p-accent-bg fab-glow flex items-center justify-center cursor-pointer hover:scale-[1.03] active:scale-95 transition">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+          </div>
+
+          <!-- Bottom Navigation Bar (4 Tabs) -->
+          <nav class="shrink-0 p-surface border-t p-border px-2 py-2 grid grid-cols-4 gap-1 z-10">
+            <button type="button" data-tab="tasks" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl cursor-pointer transition">
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              <span class="text-xs font-medium">Tasks</span>
+            </button>
+            <button type="button" data-tab="map" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl cursor-pointer transition">
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+              <span class="text-xs font-medium">Map</span>
+            </button>
+            <button type="button" data-tab="memory" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl cursor-pointer transition">
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7z"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+              <span class="text-xs font-medium">Memory</span>
+            </button>
+            <button type="button" data-tab="settings" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl cursor-pointer transition">
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span class="text-xs font-medium">Settings</span>
+            </button>
+          </nav>
+
+          <!-- Gesture Pill -->
+          <div class="shrink-0 p-surface pb-2 pt-0.5 flex justify-center">
+            <div class="h-1 w-28 rounded-full opacity-35" style="background:var(--p-muted)"></div>
+          </div>
+
+          <!-- Modal / Bottom Sheet Overlay Container -->
+          <div id="sheet-layer" class="hidden absolute inset-0 z-30 flex flex-col justify-end" style="background:var(--p-scrim)"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      function esc(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function hexToRgba(hex, alpha) {
+        const clean = hex.replace("#", "");
+        const r = parseInt(clean.substring(0, 2), 16);
+        const g = parseInt(clean.substring(2, 4), 16);
+        const b = parseInt(clean.substring(4, 6), 16);
+        return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+      }
+
+      const state = {
+        theme: "dark",
+        accent: "#8B5CF6",
+        companionName: "Nadia",
+        nickname: "Ruu",
+        twsConnected: true,
+        outsideMoving: false,
+        activeCall: false,
+        activeTab: "tasks",
+        taskFilter: "active", // active | recurring | done
+        tagFilter: "All",
+        mapTagFilter: "All",
+        selectedPlaceId: "superindo",
+        settings: {
+          ttsTier: 3, // 1 | 2 | 3
+          supertonicStatus: "idle", // idle | downloading | ready
+          supertonicProgress: 0,
+          brainModel: "gemini-3.5-flash-lite",
+          ttsModel: "gemini-3.8-flash-lite-tts",
+          vibe: "Casual Sister",
+          careFreq: "Balanced",
+          langMode: "Mixed Auto",
+          googleTasksSync: true,
+          overlayEnabled: true,
+          speakerFallback: false
+        },
+        places: [
+          { id: "superindo", name: "Superindo", tag: "#Minimarket", cx: 170, cy: 132, outer: 500, inner: 150, anchor: false },
+          { id: "alfamart", name: "Alfamart", tag: "#Minimarket", cx: 268, cy: 92, outer: 400, inner: 120, anchor: false },
+          { id: "apotek", name: "Apotek K-24", tag: "#Pharmacy", cx: 96, cy: 184, outer: 450, inner: 150, anchor: false },
+          { id: "home", name: "Home", tag: "Anchor", cx: 66, cy: 70, outer: 300, inner: 120, anchor: true },
+          { id: "work", name: "Work", tag: "Anchor", cx: 268, cy: 204, outer: 350, inner: 150, anchor: true }
+        ],
+        tasks: [
+          {
+            id: "t1",
+            title: "Beli keperluan mandi",
+            trigger: "Enter",
+            placeId: "superindo",
+            placeLabel: "Superindo",
+            extraPlaces: 1,
+            tag: "#Minimarket",
+            due: "Today",
+            recurring: false,
+            cached: true,
+            synced: true,
+            done: false,
+            passes: 2,
+            items: [
+              { id: "i1", text: "Sabun mandi", checked: false },
+              { id: "i2", text: "Sikat gigi baru", checked: false },
+              { id: "i3", text: "Shampoo", checked: true }
+            ]
+          },
+          {
+            id: "t2",
+            title: "Sebelum berangkat",
+            trigger: "Exit 150m",
+            placeId: "home",
+            placeLabel: "Home",
+            extraPlaces: 0,
+            tag: "Anchor",
+            due: "Anytime",
+            recurring: true,
+            cached: true,
+            synced: false,
+            done: false,
+            passes: 0,
+            items: [
+              { id: "i4", text: "Kunci motor & rumah", checked: false },
+              { id: "i5", text: "Dompet", checked: false },
+              { id: "i6", text: "Tumbler air", checked: false }
+            ]
+          },
+          {
+            id: "t3",
+            title: "Kirim laporan mingguan",
+            trigger: "Dwell 5m",
+            placeId: "work",
+            placeLabel: "Work",
+            extraPlaces: 0,
+            tag: "Anchor",
+            due: "Weekdays",
+            recurring: false,
+            cached: true,
+            synced: true,
+            done: false,
+            passes: 1,
+            items: [
+              { id: "i7", text: "Upload PDF ke folder tim", checked: false },
+              { id: "i8", text: "Kabari manajer", checked: false }
+            ]
+          },
+          {
+            id: "t4",
+            title: "Beli kopi susu",
+            trigger: "Enter",
+            placeId: "alfamart",
+            placeLabel: "Alfamart",
+            extraPlaces: 0,
+            tag: "#Minimarket",
+            due: "Yesterday",
+            recurring: false,
+            cached: true,
+            synced: true,
+            done: true,
+            passes: 0,
+            items: [
+              { id: "i9", text: "Kopi susu less sugar", checked: true }
+            ]
+          }
+        ],
+        memory: {
+          routine: [
+            { label: "Leave Home", value: "~07:45 AM", note: "Weekdays" },
+            { label: "Arrive at Work", value: "~08:30 AM", note: "Auto-detected" },
+            { label: "Overtime Cue", value: "> 19:00", note: "Triggers care note" },
+            { label: "Typical Commute", value: "Motorbike", note: "Precision Boost ready" }
+          ],
+          habits: [
+            "Often forgets toothbrush when buying snacks",
+            "Prefers casual mixed Indo-English",
+            "Likes short arrival nudges on TWS"
+          ],
+          logs: [
+            { type: "Outer Live AI", time: "Yesterday 17:40", place: "Superindo", text: "Udah deket Superindo nih — sikat giginya jangan kelewat lagi ya!" },
+            { type: "Inner Escape", time: "Yesterday 17:43", place: "Superindo", text: "Pas di depan Superindo: sabun sama sikat gigi!" },
+            { type: "Care Nudge", time: "Yesterday 19:18", place: "Work", text: "Lembur lagi nih. Jangan lupa makan malam & istirahat ya." }
+          ]
+        },
+        // Transient overlay state
+        sheet: null, // null | { kind: "popup"|"carryover"|"exit"|"live"|"manual", ... }
+        liveBranches: ["Apotek K-24", "Kimia Farma", "Guardian Mall"],
+        supertonicTimer: null
+      };
+
+      const phoneScreen = document.getElementById("phone-screen");
+      const tabViewport = document.getElementById("tab-viewport");
+      const sheetLayer = document.getElementById("sheet-layer");
+      const bannerLayer = document.getElementById("banner-layer");
+      const fabCluster = document.getElementById("fab-cluster");
+
+      function applyThemeAndAccent() {
+        phoneScreen.setAttribute("data-theme", state.theme);
+        phoneScreen.style.setProperty("--p-accent", state.accent);
+        phoneScreen.style.setProperty("--p-accent-soft", hexToRgba(state.accent, state.theme === "dark" ? 0.18 : 0.12));
+        phoneScreen.style.setProperty("--p-accent-ring", hexToRgba(state.accent, 0.42));
+
+        const darkBtn = document.getElementById("btn-theme-dark");
+        const lightBtn = document.getElementById("btn-theme-light");
+        if (state.theme === "dark") {
+          darkBtn.className = "px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent";
+          lightBtn.className = "px-3 py-2 rounded-xl border text-xs font-medium transition cursor-pointer bg-[var(--background)] text-[var(--muted-foreground)] border-[var(--border)]";
+        } else {
+          lightBtn.className = "px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent";
+          darkBtn.className = "px-3 py-2 rounded-xl border text-xs font-medium transition cursor-pointer bg-[var(--background)] text-[var(--muted-foreground)] border-[var(--border)]";
+        }
+
+        document.querySelectorAll("#accent-swatches button").forEach(function (btn) {
+          const active = btn.getAttribute("data-accent") === state.accent;
+          btn.className = active
+            ? "h-7 w-7 rounded-full cursor-pointer transition ring-2 ring-offset-2 ring-offset-[var(--card)] ring-[var(--foreground)] scale-105"
+            : "h-7 w-7 rounded-full cursor-pointer transition opacity-80 hover:opacity-100";
+        });
+
+        const twsIcon = document.getElementById("status-tws-icon");
+        twsIcon.style.opacity = state.twsConnected ? "1" : "0.25";
+        twsIcon.title = state.twsConnected ? "TWS Connected" : "TWS Disconnected";
+      }
+
+      function companionInitial() {
+        const name = (state.companionName || "N").trim();
+        return name ? name.charAt(0).toUpperCase() : "N";
+      }
+
+      function showBanner(title, body, tone) {
+        const id = "bn-" + Date.now() + Math.random().toString(16).slice(2);
+        const accentClass = tone === "care" ? "p-care-soft" : tone === "ok" ? "p-ok-soft" : "p-accent-soft";
+        const el = document.createElement("div");
+        el.id = id;
+        el.className = "pointer-events-auto banner-enter p-card border rounded-2xl p-3 shadow-xl flex items-start gap-2.5";
+        el.innerHTML =
+          '<div class="h-8 w-8 rounded-full shrink-0 flex items-center justify-center text-xs font-bold ' + accentClass + '">' +
+          esc(companionInitial()) +
+          "</div>" +
+          '<div class="flex-1 min-w-0">' +
+          '<div class="flex items-center justify-between gap-2">' +
+          '<span class="text-xs font-semibold p-text truncate">' + esc(title) + "</span>" +
+          '<button type="button" data-dismiss="' + id + '" class="text-xs p-muted hover:opacity-80 cursor-pointer shrink-0">Dismiss</button>' +
+          "</div>" +
+          '<p class="text-xs p-muted mt-0.5 leading-snug">' + esc(body) + "</p>" +
+          "</div>";
+        bannerLayer.innerHTML = "";
+        bannerLayer.appendChild(el);
+        el.querySelector("[data-dismiss]").addEventListener("click", function () {
+          el.remove();
+        });
+        setTimeout(function () {
+          if (el.parentNode) el.remove();
+        }, 5500);
+      }
+
+      function isPrecisionBoost() {
+        const hasActive = state.tasks.some(function (t) { return !t.done; });
+        return state.outsideMoving && hasActive;
+      }
+
+      function updateNav() {
+        document.querySelectorAll(".nav-btn").forEach(function (btn) {
+          const isAct = btn.getAttribute("data-tab") === state.activeTab;
+          btn.style.backgroundColor = isAct ? "var(--p-accent-soft)" : "transparent";
+          btn.style.color = isAct ? "var(--p-accent)" : "var(--p-muted)";
+        });
+        fabCluster.style.display = state.activeTab === "tasks" ? "flex" : "none";
+      }
+
+      function renderTasksTab() {
+        const boost = isPrecisionBoost();
+        const activeCount = state.tasks.filter(function (t) { return !t.done; }).length;
+        const modeLabel = boost
+          ? (state.twsConnected ? "Precision Boost · TWS" : "Precision Boost")
+          : "Passive · At Home";
+
+        const filtered = state.tasks.filter(function (t) {
+          if (state.taskFilter === "active" && (t.done || t.recurring)) return false;
+          if (state.taskFilter === "recurring" && !t.recurring) return false;
+          if (state.taskFilter === "done" && !t.done) return false;
+          if (state.tagFilter !== "All" && t.tag !== state.tagFilter) return false;
+          return true;
+        });
+
+        const filterChips = ["active", "recurring", "done"].map(function (key) {
+          const labels = { active: "Active", recurring: "Recurring", done: "Done" };
+          const active = state.taskFilter === key;
+          return '<button type="button" data-task-filter="' + key + '" class="px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer shrink-0 transition ' +
+            (active ? "p-accent-soft" : "p-card p-muted") + '">' + labels[key] + "</button>";
+        }).join("");
+
+        const tagChips = ["All", "#Minimarket", "#Pharmacy", "Anchor"].map(function (tag) {
+          const active = state.tagFilter === tag;
+          return '<button type="button" data-tag-filter="' + esc(tag) + '" class="px-2.5 py-1 rounded-full text-xs border cursor-pointer shrink-0 transition ' +
+            (active ? "p-card-2 p-text font-medium" : "border-transparent p-muted") + '">' + esc(tag) + "</button>";
+        }).join("");
+
+        const cardsHtml = filtered.length === 0
+          ? '<div class="p-card border rounded-2xl p-6 text-center space-y-1.5">' +
+              '<p class="text-sm font-medium p-text">No tasks in this view</p>' +
+              '<p class="text-xs p-muted">Tap the glowing mic button to create one with ' + esc(state.companionName) + ".</p>" +
+            "</div>"
+          : filtered.map(function (t) {
+              const total = t.items.length;
+              const checked = t.items.filter(function (i) { return i.checked; }).length;
+              const pct = total ? Math.round((checked / total) * 100) : 0;
+              const placeText = t.extraPlaces > 0 ? t.placeLabel + " +" + t.extraPlaces : t.placeLabel;
+              return '<button type="button" data-open-task="' + esc(t.id) + '" class="w-full text-left p-card border rounded-2xl p-3.5 space-y-2.5 cursor-pointer hover:opacity-95 transition">' +
+                '<div class="flex items-start justify-between gap-2">' +
+                  '<div class="min-w-0">' +
+                    '<div class="text-sm font-semibold p-text truncate ' + (t.done ? "line-through opacity-60" : "") + '">' + esc(t.title) + "</div>" +
+                    '<div class="flex flex-wrap items-center gap-1.5 mt-1">' +
+                      '<span class="px-2 py-0.5 rounded-md text-xs font-medium p-accent-soft border">' + esc(placeText) + "</span>" +
+                      '<span class="px-2 py-0.5 rounded-md text-xs p-card-2 p-muted">' + esc(t.trigger) + "</span>" +
+                    "</div>" +
+                  "</div>" +
+                  '<span class="text-xs font-medium shrink-0 p-muted">' + esc(t.due) + "</span>" +
+                "</div>" +
+                '<div class="space-y-1.5">' +
+                  '<div class="h-1.5 w-full rounded-full overflow-hidden p-card-2">' +
+                    '<div class="h-full rounded-full transition-all" style="width:' + pct + "%;background:" + (t.done ? "var(--p-ok)" : "var(--p-accent)") + '"></div>' +
+                  "</div>" +
+                  '<div class="flex items-center justify-between gap-2 text-xs">' +
+                    '<span class="p-muted tabular-nums">' + checked + "/" + total + " checked</span>" +
+                    '<div class="flex items-center gap-1.5">' +
+                      (t.cached ? '<span class="px-1.5 py-0.5 rounded-md p-ok-soft text-xs font-medium">Cached</span>' : "") +
+                      (t.synced ? '<span class="px-1.5 py-0.5 rounded-md p-card-2 p-muted text-xs">G-Tasks</span>' : "") +
+                      (t.recurring ? '<span class="px-1.5 py-0.5 rounded-md p-warn-soft text-xs font-medium">Loop</span>' : "") +
+                    "</div>" +
+                  "</div>" +
+                "</div>" +
+              "</button>";
+            }).join("");
+
+        tabViewport.innerHTML =
+          '<div class="p-4 pb-28 space-y-4">' +
+            '<!-- Companion Status Strip -->' +
+            '<div class="p-surface border p-border rounded-2xl p-3 flex items-center justify-between gap-2">' +
+              '<div class="flex items-center gap-2.5 min-w-0">' +
+                '<div class="h-10 w-10 rounded-full p-accent-soft border flex items-center justify-center text-sm font-bold shrink-0">' + esc(companionInitial()) + "</div>" +
+                '<div class="min-w-0">' +
+                  '<div class="text-sm font-semibold p-text truncate">' + esc(state.companionName) + "</div>" +
+                  '<div class="text-xs p-muted truncate">Watching ' + activeCount + " active · Tier " + state.settings.ttsTier + "</div>" +
+                "</div>" +
+              "</div>" +
+              '<span class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border ' + (boost ? "p-accent-soft" : "p-card p-muted") + '">' + esc(modeLabel) + "</span>" +
+            "</div>" +
+
+            '<!-- Filters -->' +
+            '<div class="space-y-2">' +
+              '<div class="flex items-center gap-2 overflow-x-auto no-scrollbar">' + filterChips + "</div>" +
+              '<div class="flex items-center gap-1 overflow-x-auto no-scrollbar">' + tagChips + "</div>" +
+            "</div>" +
+
+            '<!-- Task List -->' +
+            '<div class="space-y-2.5">' + cardsHtml + "</div>" +
+          "</div>";
+
+        tabViewport.querySelectorAll("[data-task-filter]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.taskFilter = btn.getAttribute("data-task-filter");
+            renderActiveTab();
+          });
+        });
+        tabViewport.querySelectorAll("[data-tag-filter]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.tagFilter = btn.getAttribute("data-tag-filter");
+            renderActiveTab();
+          });
+        });
+        tabViewport.querySelectorAll("[data-open-task]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const id = btn.getAttribute("data-open-task");
+            openTaskPopup(id, "card");
+          });
+        });
+      }
+
+      function renderMapTab() {
+        const selected = state.places.find(function (p) { return p.id === state.selectedPlaceId; }) || state.places[0];
+        const pxPerM = 0.145;
+        const outerR = Math.round(selected.outer * pxPerM);
+        const innerR = Math.round(selected.inner * pxPerM);
+        const isDouble = state.settings.ttsTier === 3 && !selected.anchor;
+
+        const visiblePlaces = state.places.filter(function (p) {
+          return state.mapTagFilter === "All" || p.tag === state.mapTagFilter;
+        });
+
+        const pinsSvg = visiblePlaces.map(function (p) {
+          const isSel = p.id === selected.id;
+          const pinFill = p.anchor ? "#10B981" : state.accent;
+          const labelY = p.cy - (isSel ? 20 : 16);
+          return '<g class="map-pin" data-place-id="' + esc(p.id) + '" style="cursor:pointer">' +
+            '<circle cx="' + p.cx + '" cy="' + p.cy + '" r="' + (isSel ? 11 : 8) + '" fill="' + pinFill + '" stroke="#FFFFFF" stroke-width="' + (isSel ? 2.5 : 1.5) + '"/>' +
+            '<text x="' + p.cx + '" y="' + labelY + '" text-anchor="middle" font-size="12" font-weight="' + (isSel ? "700" : "500") + '" fill="var(--p-text)">' + esc(p.name) + "</text>" +
+          "</g>";
+        }).join("");
+
+        const tagChips = ["All", "#Minimarket", "#Pharmacy", "Anchor"].map(function (tag) {
+          const active = state.mapTagFilter === tag;
+          return '<button type="button" data-map-tag="' + esc(tag) + '" class="px-2.5 py-1 rounded-full text-xs border cursor-pointer shrink-0 transition ' +
+            (active ? "p-accent-soft font-medium" : "p-surface p-muted p-border") + '">' + esc(tag) + "</button>";
+        }).join("");
+
+        const activeAtPin = state.tasks.filter(function (t) { return !t.done && t.placeId === selected.id; }).length;
+
+        tabViewport.innerHTML =
+          '<div class="p-4 space-y-3">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<h2 class="text-sm font-semibold p-text">Places &amp; Geofence Rings</h2>' +
+              '<span class="text-xs p-muted tabular-nums">' + state.places.length + " / 50 places</span>" +
+            "</div>" +
+            '<div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">' + tagChips + "</div>" +
+
+            '<!-- Vector Street Map with Glowing Concentric Rings -->' +
+            '<div class="rounded-2xl overflow-hidden border p-border relative" style="background:var(--p-map-bg)">' +
+              '<svg viewBox="0 0 340 270" class="w-full h-auto block">' +
+                '<rect width="340" height="270" fill="var(--p-map-bg)"/>' +
+                '<path d="M-10,230 Q90,210 175,250 T355,235 L355,280 L-10,280 Z" fill="var(--p-map-water)"/>' +
+                '<rect x="18" y="18" width="66" height="44" rx="6" fill="var(--p-map-block)"/>' +
+                '<rect x="112" y="24" width="84" height="50" rx="6" fill="var(--p-map-block)"/>' +
+                '<rect x="220" y="20" width="96" height="56" rx="6" fill="var(--p-map-block)"/>' +
+                '<rect x="24" y="96" width="76" height="62" rx="6" fill="var(--p-map-block)"/>' +
+                '<rect x="128" y="102" width="88" height="68" rx="6" fill="var(--p-map-block)"/>' +
+                '<rect x="236" y="114" width="80" height="66" rx="6" fill="var(--p-map-block)"/>' +
+                '<path d="M0,84 L340,84 M0,178 L340,178 M108,0 L108,270 M222,0 L222,270" stroke="var(--p-map-road)" stroke-width="6"/>' +
+                '<path d="M0,128 L340,136" stroke="var(--p-map-road)" stroke-width="3.5"/>' +
+
+                '<!-- Concentric Rings for Selected Place -->' +
+                '<circle id="ring-outer-svg" cx="' + selected.cx + '" cy="' + selected.cy + '" r="' + outerR + '" fill="' + hexToRgba(state.accent, 0.11) + '" stroke="' + state.accent + '" stroke-width="2" stroke-dasharray="6 4"/>' +
+                (isDouble
+                  ? '<circle id="ring-inner-svg" cx="' + selected.cx + '" cy="' + selected.cy + '" r="' + innerR + '" fill="' + hexToRgba(state.accent, 0.24) + '" stroke="' + state.accent + '" stroke-width="2"/>'
+                  : "") +
+                pinsSvg +
+              "</svg>" +
+              '<div class="absolute bottom-2 left-2 px-2 py-1 rounded-lg text-xs p-surface border p-border p-muted">' +
+                (isDouble ? "Double Ring · Tap a pin" : "Single Ring · Tap a pin") +
+              "</div>" +
+            "</div>" +
+
+            '<!-- Place & Ring Editor Card -->' +
+            '<div class="p-card border rounded-2xl p-3.5 space-y-3">' +
+              '<div class="flex items-start justify-between gap-2">' +
+                '<div>' +
+                  '<div class="text-sm font-semibold p-text">' + esc(selected.name) + "</div>" +
+                  '<div class="text-xs p-muted mt-0.5">' + esc(selected.tag) + " · " + activeAtPin + " active task(s)</div>" +
+                "</div>" +
+                '<span class="px-2 py-0.5 rounded-full text-xs font-medium ' + (selected.anchor ? "p-ok-soft" : "p-accent-soft border") + '">' +
+                  (selected.anchor ? "Anchor" : (isDouble ? "Double Ring" : "Single Ring")) +
+                "</span>" +
+              "</div>" +
+
+              '<label class="block space-y-1">' +
+                '<div class="flex justify-between text-xs">' +
+                  '<span class="p-muted">' + (isDouble ? "Outer Ring (Live AI + Exit Warning)" : "Geofence Radius") + "</span>" +
+                  '<span id="label-outer-val" class="font-semibold tabular-nums p-text">' + selected.outer + " m</span>" +
+                "</div>" +
+                '<input id="slider-outer" type="range" min="200" max="1000" step="50" value="' + selected.outer + '" class="w-full accent-slider cursor-pointer"/>' +
+              "</label>" +
+
+              (isDouble
+                ? '<label class="block space-y-1">' +
+                    '<div class="flex justify-between text-xs">' +
+                      '<span class="p-muted">Inner Ring (Cached Escape Plan)</span>' +
+                      '<span id="label-inner-val" class="font-semibold tabular-nums p-text">' + selected.inner + " m</span>" +
+                    "</div>" +
+                    '<input id="slider-inner" type="range" min="100" max="400" step="25" value="' + selected.inner + '" class="w-full accent-slider cursor-pointer"/>' +
+                  "</label>"
+                : '<p class="text-xs p-muted">Inner Escape Plan ring activates on Tier 3 (Gemini AI) errand places.</p>') +
+            "</div>" +
+          "</div>";
+
+        tabViewport.querySelectorAll(".map-pin").forEach(function (g) {
+          g.addEventListener("click", function () {
+            state.selectedPlaceId = g.getAttribute("data-place-id");
+            renderMapTab();
+          });
+        });
+        tabViewport.querySelectorAll("[data-map-tag]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.mapTagFilter = btn.getAttribute("data-map-tag");
+            renderMapTab();
+          });
+        });
+        const outerSlider = document.getElementById("slider-outer");
+        const innerSlider = document.getElementById("slider-inner");
+        function syncRingVisuals() {
+          const outerCircle = document.getElementById("ring-outer-svg");
+          const innerCircle = document.getElementById("ring-inner-svg");
+          const outerLabel = document.getElementById("label-outer-val");
+          const innerLabel = document.getElementById("label-inner-val");
+          if (outerCircle) outerCircle.setAttribute("r", String(Math.round(selected.outer * pxPerM)));
+          if (innerCircle) innerCircle.setAttribute("r", String(Math.round(selected.inner * pxPerM)));
+          if (outerLabel) outerLabel.textContent = selected.outer + " m";
+          if (innerLabel) innerLabel.textContent = selected.inner + " m";
+        }
+        if (outerSlider) {
+          outerSlider.addEventListener("input", function () {
+            const val = parseInt(outerSlider.value, 10);
+            selected.outer = val;
+            if (selected.inner > val - 100) {
+              selected.inner = Math.max(100, val - 100);
+              if (innerSlider) innerSlider.value = String(selected.inner);
+            }
+            syncRingVisuals();
+          });
+        }
+        if (innerSlider) {
+          innerSlider.addEventListener("input", function () {
+            const clamped = Math.min(parseInt(innerSlider.value, 10), selected.outer - 100);
+            selected.inner = Math.max(100, clamped);
+            innerSlider.value = String(selected.inner);
+            syncRingVisuals();
+          });
+        }
+      }
+
+      function renderMemoryTab() {
+        const routineHtml = state.memory.routine.map(function (r) {
+          return '<div class="p-card-2 rounded-xl p-2.5 space-y-0.5">' +
+            '<div class="text-xs p-muted">' + esc(r.label) + "</div>" +
+            '<div class="text-sm font-semibold p-text">' + esc(r.value) + "</div>" +
+            '<div class="text-xs p-muted">' + esc(r.note) + "</div>" +
+          "</div>";
+        }).join("");
+
+        const habitsHtml = state.memory.habits.map(function (h, idx) {
+          return '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full p-card-2 text-xs p-text">' +
+            esc(h) +
+            '<button type="button" data-del-habit="' + idx + '" class="p-muted hover:opacity-80 cursor-pointer font-bold">&times;</button>' +
+          "</span>";
+        }).join("");
+
+        const logsHtml = state.memory.logs.map(function (l) {
+          const badgeClass = l.type === "Care Nudge" ? "p-care-soft" : l.type === "Inner Escape" ? "p-ok-soft" : "p-accent-soft border";
+          return '<div class="p-card border rounded-2xl p-3 space-y-1.5">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<span class="px-2 py-0.5 rounded-md text-xs font-medium ' + badgeClass + '">' + esc(l.type) + "</span>" +
+              '<span class="text-xs p-muted">' + esc(l.time) + "</span>" +
+            "</div>" +
+            '<p class="text-xs p-text leading-relaxed">&ldquo;' + esc(l.text) + "&rdquo;</p>" +
+            '<div class="text-xs p-muted">Near ' + esc(l.place) + "</div>" +
+          "</div>";
+        }).join("");
+
+        tabViewport.innerHTML =
+          '<div class="p-4 space-y-4">' +
+            '<div class="space-y-0.5">' +
+              '<h2 class="text-sm font-semibold p-text">' + esc(state.companionName) + "&rsquo;s Local Memory</h2>" +
+              '<p class="text-xs p-muted">100% private on-device SQLite — inspect or edit anytime.</p>' +
+            "</div>" +
+
+            '<div class="p-card border rounded-2xl p-3.5 space-y-2.5">' +
+              '<div class="text-xs font-semibold uppercase tracking-wider p-muted">Learned Routine Profile</div>' +
+              '<div class="grid grid-cols-2 gap-2">' + routineHtml + "</div>" +
+            "</div>" +
+
+            '<div class="p-card border rounded-2xl p-3.5 space-y-2.5">' +
+              '<div class="text-xs font-semibold uppercase tracking-wider p-muted">Habit Notes</div>' +
+              '<div class="flex flex-wrap gap-1.5">' + (habitsHtml || '<span class="text-xs p-muted">No habit notes yet.</span>') + "</div>" +
+              '<form id="form-add-habit" class="flex gap-2 pt-1">' +
+                '<input id="input-habit" type="text" placeholder="Add memory note..." class="flex-1 min-w-0 px-3 py-1.5 rounded-xl p-surface border p-border text-xs p-text focus:outline-none"/>' +
+                '<button type="submit" class="px-3 py-1.5 rounded-xl p-accent-bg text-xs font-semibold cursor-pointer shrink-0">Add</button>' +
+              "</form>" +
+            "</div>" +
+
+            '<div class="space-y-2">' +
+              '<div class="text-xs font-semibold uppercase tracking-wider p-muted">Recent Spoken Lines (Anti-Repeat)</div>' +
+              logsHtml +
+            "</div>" +
+          "</div>";
+
+        tabViewport.querySelectorAll("[data-del-habit]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const idx = parseInt(btn.getAttribute("data-del-habit"), 10);
+            state.memory.habits.splice(idx, 1);
+            renderMemoryTab();
+          });
+        });
+        document.getElementById("form-add-habit").addEventListener("submit", function (e) {
+          e.preventDefault();
+          const inp = document.getElementById("input-habit");
+          const val = inp.value.trim();
+          if (val) {
+            state.memory.habits.push(val);
+            renderMemoryTab();
+          }
+        });
+      }
+
+      function renderSettingsTab() {
+        const s = state.settings;
+        const tiers = [
+          { id: 1, title: "Tier 1 · Android System TTS", desc: "0 MB · Single Ring · Instant offline EN/ID" },
+          { id: 2, title: "Tier 2 · Supertonic 3 INT8", desc: "~145 MB · 31 langs (EN+ID) · Single Ring" },
+          { id: 3, title: "Tier 3 · Gemini AI Companion", desc: "BYOK · Double Ring · Live AI + Cached Escape" }
+        ];
+        const tierHtml = tiers.map(function (t) {
+          const active = s.ttsTier === t.id;
+          let extra = "";
+          if (t.id === 2) {
+            if (s.supertonicStatus === "idle") {
+              extra = '<button type="button" id="btn-dl-supertonic" class="mt-2 px-3 py-1.5 rounded-lg p-accent-bg text-xs font-semibold cursor-pointer">Download ~145 MB</button>';
+            } else if (s.supertonicStatus === "downloading") {
+              extra = '<div class="mt-2 space-y-1">' +
+                '<div class="h-1.5 w-full rounded-full overflow-hidden p-surface"><div class="h-full rounded-full transition-all" style="width:' + s.supertonicProgress + '%;background:var(--p-accent)"></div></div>' +
+                '<div class="text-xs p-muted tabular-nums">Downloading Supertonic 3... ' + s.supertonicProgress + "%</div>" +
+              "</div>";
+            } else {
+              extra = '<div class="mt-2 flex items-center justify-between gap-2">' +
+                '<span class="px-2 py-0.5 rounded-md p-ok-soft text-xs font-medium">Downloaded · Ready offline</span>' +
+                '<button type="button" id="btn-del-supertonic" class="text-xs p-muted cursor-pointer underline">Remove</button>' +
+              "</div>";
+            }
+          }
+          return '<div class="p-card-2 border rounded-xl p-2.5 cursor-pointer transition" data-select-tier="' + t.id + '" style="' + (active ? "border-color:var(--p-accent);background:var(--p-accent-soft)" : "") + '">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<span class="text-xs font-semibold p-text">' + esc(t.title) + "</span>" +
+              (active ? '<span class="text-xs font-semibold p-accent-text">Active</span>' : "") +
+            "</div>" +
+            '<p class="text-xs p-muted mt-0.5">' + esc(t.desc) + "</p>" +
+            extra +
+          "</div>";
+        }).join("");
+
+        const vibes = ["Casual Sister", "Best Friend", "Playful Nag", "Polite"];
+        const careOpts = ["Off", "Rare", "Balanced", "Chatty"];
+
+        tabViewport.innerHTML =
+          '<div class="p-4 space-y-3.5">' +
+            '<h2 class="text-sm font-semibold p-text">Settings</h2>' +
+
+            '<!-- AI & Voice -->' +
+            '<div class="p-card border rounded-2xl p-3.5 space-y-2.5">' +
+              '<div class="text-xs font-semibold uppercase tracking-wider p-muted">AI &amp; Voice Tier</div>' +
+              '<div class="space-y-2">' + tierHtml + "</div>" +
+              '<div class="grid grid-cols-1 gap-2 pt-1">' +
+                '<label class="block space-y-1">' +
+                  '<span class="text-xs p-muted">Brain LLM Model</span>' +
+                  '<select id="sel-brain" class="w-full px-2.5 py-2 rounded-xl p-surface border p-border text-xs p-text">' +
+                    '<option value="gemini-3.5-flash-lite"' + (s.brainModel === "gemini-3.5-flash-lite" ? " selected" : "") + ">gemini-3.5-flash-lite (Fast)</option>" +
+                    '<option value="gemini-helium"' + (s.brainModel === "gemini-helium" ? " selected" : "") + ">gemini-helium (Rich Persona)</option>" +
+                  "</select>" +
+                "</label>" +
+                '<label class="block space-y-1">' +
+                  '<span class="text-xs p-muted">TTS Model</span>' +
+                  '<select id="sel-tts" class="w-full px-2.5 py-2 rounded-xl p-surface border p-border text-xs p-text">' +
+                    '<option value="gemini-3.8-flash-lite-tts"' + (s.ttsModel === "gemini-3.8-flash-lite-tts" ? " selected" : "") + ">gemini-3.8-flash-lite-tts</option>" +
+                    '<option value="gemini-3.8-flash-tts"' + (s.ttsModel === "gemini-3.8-flash-tts" ? " selected" : "") + ">gemini-3.8-flash-tts (Expressive)</option>" +
+                  "</select>" +
+                "</label>" +
+              "</div>" +
+              '<div class="space-y-1.5 pt-1">' +
+                '<span class="text-xs p-muted">Companion Vibe</span>' +
+                '<div class="flex flex-wrap gap-1.5">' +
+                  vibes.map(function (v) {
+                    const act = s.vibe === v;
+                    return '<button type="button" data-vibe="' + esc(v) + '" class="px-2.5 py-1 rounded-full text-xs border cursor-pointer ' + (act ? "p-accent-soft font-medium" : "p-surface p-muted p-border") + '">' + esc(v) + "</button>";
+                  }).join("") +
+                "</div>" +
+              "</div>" +
+              '<div class="space-y-1.5 pt-1">' +
+                '<span class="text-xs p-muted">Proactive Care Nudge Frequency</span>' +
+                '<div class="grid grid-cols-4 gap-1">' +
+                  careOpts.map(function (c) {
+                    const act = s.careFreq === c;
+                    return '<button type="button" data-care="' + esc(c) + '" class="py-1.5 rounded-lg text-xs border cursor-pointer ' + (act ? "p-accent-soft font-semibold" : "p-surface p-muted p-border") + '">' + esc(c) + "</button>";
+                  }).join("") +
+                "</div>" +
+              "</div>" +
+            "</div>" +
+
+            '<!-- API -->' +
+            '<div class="p-card border rounded-2xl p-3.5 space-y-2.5">' +
+              '<div class="text-xs font-semibold uppercase tracking-wider p-muted">API &amp; Sync</div>' +
+              '<div class="flex items-center justify-between text-xs"><span class="p-text">Gemini API Key</span><span class="px-2 py-0.5 rounded-md p-ok-soft">Encrypted</span></div>' +
+              '<div class="flex items-center justify-between text-xs"><span class="p-text">Google Maps / Places Key</span><span class="px-2 py-0.5 rounded-md p-ok-soft">Ready</span></div>' +
+              '<label class="flex items-center justify-between text-xs pt-1 cursor-pointer">' +
+                '<span class="p-text">Google Tasks 1-Way Sync</span>' +
+                '<input id="toggle-gtasks" type="checkbox"' + (s.googleTasksSync ? " checked" : "") + ' class="h-4 w-4 accent-[var(--p-accent)] cursor-pointer"/>' +
+              "</label>" +
+            "</div>" +
+
+            '<!-- Delivery -->' +
+            '<div class="p-card border rounded-2xl p-3.5 space-y-2">' +
+              '<div class="text-xs font-semibold uppercase tracking-wider p-muted">Delivery &amp; Audio</div>' +
+              '<div class="flex items-center justify-between text-xs"><span class="p-text">TWS Navigation Audio Priority</span><span class="p-muted">Protected</span></div>' +
+              '<label class="flex items-center justify-between text-xs cursor-pointer">' +
+                '<span class="p-text">Floating Overlay Over Apps</span>' +
+                '<input id="toggle-overlay" type="checkbox"' + (s.overlayEnabled ? " checked" : "") + ' class="h-4 w-4 accent-[var(--p-accent)] cursor-pointer"/>' +
+              "</label>" +
+              '<label class="flex items-center justify-between text-xs cursor-pointer">' +
+                '<span class="p-text">Phone Speaker Fallback</span>' +
+                '<input id="toggle-speaker" type="checkbox"' + (s.speakerFallback ? " checked" : "") + ' class="h-4 w-4 accent-[var(--p-accent)] cursor-pointer"/>' +
+              "</label>" +
+            "</div>" +
+          "</div>";
+
+        tabViewport.querySelectorAll("[data-select-tier]").forEach(function (card) {
+          card.addEventListener("click", function (e) {
+            if (e.target.id === "btn-dl-supertonic" || e.target.id === "btn-del-supertonic") return;
+            state.settings.ttsTier = parseInt(card.getAttribute("data-select-tier"), 10);
+            renderSettingsTab();
+          });
+        });
+
+        const dlBtn = document.getElementById("btn-dl-supertonic");
+        if (dlBtn) {
+          dlBtn.addEventListener("click", function () {
+            state.settings.supertonicStatus = "downloading";
+            state.settings.supertonicProgress = 12;
+            renderSettingsTab();
+            if (state.supertonicTimer) clearInterval(state.supertonicTimer);
+            state.supertonicTimer = setInterval(function () {
+              state.settings.supertonicProgress += 22;
+              if (state.settings.supertonicProgress >= 100) {
+                state.settings.supertonicProgress = 100;
+                state.settings.supertonicStatus = "ready";
+                clearInterval(state.supertonicTimer);
+                state.supertonicTimer = null;
+                showBanner(state.companionName, "Supertonic 3 offline voice pack (~145 MB) is ready!", "ok");
+              }
+              if (state.activeTab === "settings") renderSettingsTab();
+            }, 320);
+          });
+        }
+        const delBtn = document.getElementById("btn-del-supertonic");
+        if (delBtn) {
+          delBtn.addEventListener("click", function () {
+            state.settings.supertonicStatus = "idle";
+            state.settings.supertonicProgress = 0;
+            renderSettingsTab();
+          });
+        }
+
+        document.getElementById("sel-brain").addEventListener("change", function (e) { state.settings.brainModel = e.target.value; });
+        document.getElementById("sel-tts").addEventListener("change", function (e) { state.settings.ttsModel = e.target.value; });
+        tabViewport.querySelectorAll("[data-vibe]").forEach(function (btn) {
+          btn.addEventListener("click", function () { state.settings.vibe = btn.getAttribute("data-vibe"); renderSettingsTab(); });
+        });
+        tabViewport.querySelectorAll("[data-care]").forEach(function (btn) {
+          btn.addEventListener("click", function () { state.settings.careFreq = btn.getAttribute("data-care"); renderSettingsTab(); });
+        });
+        document.getElementById("toggle-gtasks").addEventListener("change", function (e) { state.settings.googleTasksSync = e.target.checked; });
+        document.getElementById("toggle-overlay").addEventListener("change", function (e) { state.settings.overlayEnabled = e.target.checked; });
+        document.getElementById("toggle-speaker").addEventListener("change", function (e) { state.settings.speakerFallback = e.target.checked; });
+      }
+
+      function renderActiveTab() {
+        updateNav();
+        if (state.activeTab === "tasks") renderTasksTab();
+        else if (state.activeTab === "map") renderMapTab();
+        else if (state.activeTab === "memory") renderMemoryTab();
+        else renderSettingsTab();
+      }
+
+      function closeSheet() {
+        state.sheet = null;
+        sheetLayer.classList.add("hidden");
+        sheetLayer.innerHTML = "";
+      }
+
+      function openSheetWrapper(innerHtml) {
+        sheetLayer.innerHTML = '<div class="sheet-enter p-surface border-t p-border rounded-t-[28px] p-4 space-y-3.5 max-h-[88%] overflow-y-auto p-scroll shadow-2xl">' +
+          '<div class="mx-auto h-1 w-10 rounded-full opacity-40" style="background:var(--p-muted)"></div>' +
+          innerHtml +
+        "</div>";
+        sheetLayer.classList.remove("hidden");
+      }
+
+      function getSpokenQuote(task, source) {
+        const nick = state.nickname || "kamu";
+        const unchecked = task.items.filter(function (i) { return !i.checked; }).map(function (i) { return i.text; });
+        const listStr = unchecked.length ? unchecked.slice(0, 3).join(", ") : "semua udah beres";
+        if (source === "inner") {
+          return "Pas di depan " + task.placeLabel + " nih, " + nick + " — jangan lupa: " + listStr + "!";
+        }
+        if (source === "outer") {
+          return "Eh " + nick + ", bentar lagi lewat " + task.placeLabel + ". Udah " + (task.passes + 1) + " kali lewat lho — mampir bentar buat " + listStr + " ya!";
+        }
+        return "Checklist siap buat " + task.placeLabel + ": " + listStr + ".";
+      }
+
+      function openTaskPopup(taskId, source) {
+        const task = state.tasks.find(function (t) { return t.id === taskId; }) || state.tasks[0];
+        if (!task) return;
+        state.sheet = { kind: "popup", taskId: task.id, source: source || "card" };
+        renderTaskPopup();
+      }
+
+      function renderTaskPopup() {
+        const task = state.tasks.find(function (t) { return t.id === state.sheet.taskId; });
+        if (!task) return closeSheet();
+        const src = state.sheet.source;
+        const badgeText = src === "outer" ? "Outer 500 m · Live AI" : src === "inner" ? "Inner 150 m · Escape Plan < 50 ms" : task.trigger;
+        const badgeClass = src === "inner" ? "p-ok-soft" : "p-accent-soft border";
+
+        let audioPill = "";
+        if (state.activeCall) {
+          audioPill = '<div class="px-3 py-1.5 rounded-xl p-warn-soft text-xs font-medium">Call active · Voice muted (Pop-up only)</div>';
+        } else if (state.twsConnected) {
+          audioPill = '<div class="px-3 py-1.5 rounded-xl p-accent-soft border text-xs font-medium">Speaking on TWS · Ducking media · Priority protected</div>';
+        } else {
+          audioPill = '<div class="px-3 py-1.5 rounded-xl p-card-2 p-muted text-xs">No TWS · Silent pop-up ' + (state.settings.speakerFallback ? "(speaker opt-in)" : "(no speaker blast)") + "</div>";
+        }
+
+        const uncheckedCount = task.items.filter(function (i) { return !i.checked; }).length;
+        const rowsHtml = task.items.map(function (item) {
+          return '<button type="button" data-check-item="' + esc(item.id) + '" class="w-full min-h-[48px] px-3 py-2.5 rounded-xl border flex items-center gap-3 cursor-pointer transition text-left ' +
+            (item.checked ? "p-card opacity-75" : "p-card-2") + '">' +
+            '<span class="h-5 w-5 rounded-md border-2 flex items-center justify-center shrink-0 transition" style="border-color:' + (item.checked ? "var(--p-ok)" : "var(--p-accent)") + ";background:" + (item.checked ? "var(--p-ok)" : "transparent") + '">' +
+              (item.checked ? '<svg class="h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : "") +
+            "</span>" +
+            '<span class="text-sm font-medium p-text ' + (item.checked ? "line-through p-muted" : "") + '">' + esc(item.text) + "</span>" +
+          "</button>";
+        }).join("");
+
+        const doneLabel = uncheckedCount === 0 ? "Complete Task" : "Done · " + uncheckedCount + " left";
+        const doneStyle = uncheckedCount === 0 ? "background:var(--p-ok);color:#FFFFFF" : "background:var(--p-accent);color:#FFFFFF";
+
+        openSheetWrapper(
+          '<!-- Companion Identity Header (NEVER "LBR") -->' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<div class="flex items-center gap-2.5 min-w-0">' +
+              '<div class="h-10 w-10 rounded-full p-accent-soft border flex items-center justify-center text-sm font-bold shrink-0">' + esc(companionInitial()) + "</div>" +
+              '<div class="min-w-0">' +
+                '<div class="text-sm font-semibold p-text truncate">' + esc(state.companionName) + " &middot; near " + esc(task.placeLabel) + "</div>" +
+                '<span class="inline-block mt-0.5 px-2 py-0.5 rounded-md text-xs font-medium ' + badgeClass + '">' + esc(badgeText) + "</span>" +
+              "</div>" +
+            "</div>" +
+            '<button type="button" id="sheet-close" class="h-8 w-8 rounded-full p-card-2 p-muted flex items-center justify-center cursor-pointer text-sm shrink-0">&times;</button>' +
+          "</div>" +
+
+          audioPill +
+
+          '<div class="p-card border rounded-xl p-3 text-xs p-text leading-relaxed">&ldquo;' + esc(getSpokenQuote(task, src)) + "&rdquo;</div>" +
+
+          '<div class="space-y-2">' +
+            '<div class="text-sm font-semibold p-text">' + esc(task.title) + "</div>" +
+            rowsHtml +
+          "</div>" +
+
+          '<div class="space-y-2 pt-1">' +
+            '<button type="button" id="btn-popup-done" class="w-full h-12 rounded-2xl text-sm font-semibold cursor-pointer transition hover:opacity-95" style="' + doneStyle + '">' + esc(doneLabel) + "</button>" +
+            '<div class="grid grid-cols-2 gap-2">' +
+              '<button type="button" id="btn-popup-snooze" class="h-10 rounded-xl p-card border text-xs font-medium p-text cursor-pointer">Snooze +15m</button>' +
+              '<button type="button" id="btn-popup-replay" class="h-10 rounded-xl p-card border text-xs font-medium p-text cursor-pointer">Replay Voice</button>' +
+            "</div>" +
+          "</div>"
+        );
+
+        document.getElementById("sheet-close").addEventListener("click", closeSheet);
+        sheetLayer.querySelectorAll("[data-check-item]").forEach(function (row) {
+          row.addEventListener("click", function () {
+            const id = row.getAttribute("data-check-item");
+            const found = task.items.find(function (i) { return i.id === id; });
+            if (found) found.checked = !found.checked;
+            renderTaskPopup();
+          });
+        });
+        document.getElementById("btn-popup-snooze").addEventListener("click", function () {
+          closeSheet();
+          showBanner(state.companionName, "Snoozed \"" + task.title + "\" for 15 minutes.", "accent");
+        });
+        document.getElementById("btn-popup-replay").addEventListener("click", function () {
+          showBanner(state.companionName, state.activeCall ? "Still in a call — voice ready once you hang up." : "Replaying voice over TWS...", "accent");
+        });
+        document.getElementById("btn-popup-done").addEventListener("click", function () {
+          const left = task.items.filter(function (i) { return !i.checked; });
+          if (left.length === 0) {
+            task.done = true;
+            closeSheet();
+            renderActiveTab();
+            showBanner(state.companionName, "Awesome, " + state.nickname + "! Completed & synced to Google Tasks.", "ok");
+          } else {
+            openCarryOver(task.id, "Next Visit");
+          }
+        });
+      }
+
+      function openCarryOver(taskId, whenChoice) {
+        state.sheet = { kind: "carryover", taskId: taskId, when: whenChoice || "Next Visit" };
+        renderCarryOver();
+      }
+
+      function renderCarryOver() {
+        const task = state.tasks.find(function (t) { return t.id === state.sheet.taskId; });
+        if (!task) return closeSheet();
+        const left = task.items.filter(function (i) { return !i.checked; });
+        const whenOpts = ["Next Visit", "Tomorrow", "Weekend"];
+
+        openSheetWrapper(
+          '<div class="flex items-start justify-between gap-2">' +
+            '<div>' +
+              '<h3 class="text-base font-semibold p-text">Save ' + left.length + " remaining item(s)?</h3>" +
+              '<p class="text-xs p-muted mt-0.5">We kept your unfinished checklist ready for next time.</p>' +
+            "</div>" +
+            '<button type="button" id="sheet-close" class="h-8 w-8 rounded-full p-card-2 p-muted flex items-center justify-center cursor-pointer text-sm shrink-0">&times;</button>' +
+          "</div>" +
+
+          '<div class="flex flex-wrap gap-1.5">' +
+            left.map(function (i) { return '<span class="px-2.5 py-1 rounded-full p-card-2 text-xs p-text font-medium">' + esc(i.text) + "</span>"; }).join("") +
+          "</div>" +
+
+          '<div class="p-card border rounded-xl p-3 space-y-2">' +
+            '<div class="text-xs font-semibold uppercase tracking-wider p-muted">Recommended Place (Pre-Selected)</div>' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<span class="px-2.5 py-1 rounded-lg p-accent-soft border text-xs font-medium">' + esc(task.placeLabel) + " &middot; " + esc(task.tag) + "</span>" +
+              '<span class="text-xs p-ok-soft px-2 py-0.5 rounded-md">Same pin</span>' +
+            "</div>" +
+          "</div>" +
+
+          '<div class="space-y-1.5">' +
+            '<div class="text-xs font-semibold uppercase tracking-wider p-muted">When (Date-Only Geofence)</div>' +
+            '<div class="grid grid-cols-3 gap-2">' +
+              whenOpts.map(function (w) {
+                const act = state.sheet.when === w;
+                return '<button type="button" data-carry-when="' + esc(w) + '" class="py-2 rounded-xl text-xs font-medium border cursor-pointer ' + (act ? "p-accent-soft" : "p-card p-muted") + '">' + esc(w) + "</button>";
+              }).join("") +
+            "</div>" +
+          "</div>" +
+
+          '<div class="p-warn-soft rounded-xl p-2.5 text-xs leading-snug">' +
+            "<strong>Anti-Re-Trigger Guard:</strong> Arms automatically after you exit " + esc(task.placeLabel) + "&rsquo;s Outer Ring." +
+          "</div>" +
+
+          '<div class="space-y-2 pt-1">' +
+            '<button type="button" id="btn-carry-save" class="w-full h-12 rounded-2xl p-accent-bg text-sm font-semibold cursor-pointer">Save for Next Time</button>' +
+            '<button type="button" id="btn-carry-discard" class="w-full h-10 rounded-xl p-card border text-xs font-medium p-muted cursor-pointer">Discard Remaining &amp; Complete</button>' +
+          "</div>"
+        );
+
+        document.getElementById("sheet-close").addEventListener("click", closeSheet);
+        sheetLayer.querySelectorAll("[data-carry-when]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.sheet.when = btn.getAttribute("data-carry-when");
+            renderCarryOver();
+          });
+        });
+        document.getElementById("btn-carry-save").addEventListener("click", function () {
+          const newTask = {
+            id: "t-" + Date.now(),
+            title: task.title + " (Leftover)",
+            trigger: task.trigger,
+            placeId: task.placeId,
+            placeLabel: task.placeLabel,
+            extraPlaces: task.extraPlaces,
+            tag: task.tag,
+            due: state.sheet.when,
+            recurring: false,
+            cached: true,
+            synced: state.settings.googleTasksSync,
+            done: false,
+            passes: 0,
+            items: left.map(function (i, idx) { return { id: "c-" + Date.now() + idx, text: i.text, checked: false }; })
+          };
+          task.done = true;
+          state.tasks.unshift(newTask);
+          closeSheet();
+          state.taskFilter = "active";
+          renderActiveTab();
+          showBanner(state.companionName, "Saved " + left.length + " item(s) for " + state.sheet.when + " at " + task.placeLabel + ".", "ok");
+        });
+        document.getElementById("btn-carry-discard").addEventListener("click", function () {
+          task.done = true;
+          closeSheet();
+          renderActiveTab();
+          showBanner(state.companionName, "Marked complete & discarded leftover items.", "ok");
+        });
+      }
+
+      function openExitWarning() {
+        const task = state.tasks.find(function (t) { return !t.done && !t.recurring; }) || state.tasks[0];
+        if (!task) return;
+        const left = task.items.filter(function (i) { return !i.checked; });
+        openSheetWrapper(
+          '<div class="flex items-start justify-between gap-2">' +
+            '<div class="flex items-center gap-2.5">' +
+              '<div class="h-10 w-10 rounded-full p-warn-soft flex items-center justify-center text-sm font-bold shrink-0">' + esc(companionInitial()) + "</div>" +
+              '<div>' +
+                '<div class="text-sm font-semibold p-text">' + esc(state.companionName) + " &middot; Left Outer Ring</div>" +
+                '<span class="inline-block px-2 py-0.5 rounded-md p-warn-soft text-xs font-medium mt-0.5">Unfinished Exit Warning</span>' +
+              "</div>" +
+            "</div>" +
+            '<button type="button" id="sheet-close" class="h-8 w-8 rounded-full p-card-2 p-muted flex items-center justify-center cursor-pointer text-sm shrink-0">&times;</button>' +
+          "</div>" +
+          '<div class="p-card border rounded-xl p-3 text-xs p-text leading-relaxed">' +
+            "&ldquo;Eh " + esc(state.nickname) + ", udah keluar area " + esc(task.placeLabel) + " nih — " + esc(left.map(function (i) { return i.text; }).join(" sama ") || "task ini") + " udah kebeli belum?&rdquo;" +
+          "</div>" +
+          '<div class="grid grid-cols-3 gap-2 pt-1">' +
+            '<button type="button" id="btn-exit-done" class="h-11 rounded-xl text-xs font-semibold cursor-pointer" style="background:var(--p-ok);color:#FFFFFF">Mark Done</button>' +
+            '<button type="button" id="btn-exit-carry" class="h-11 rounded-xl p-accent-bg text-xs font-semibold cursor-pointer">Carry Over</button>' +
+            '<button type="button" id="btn-exit-keep" class="h-11 rounded-xl p-card border text-xs font-medium p-text cursor-pointer">Keep Active</button>' +
+          "</div>"
+        );
+        document.getElementById("sheet-close").addEventListener("click", closeSheet);
+        document.getElementById("btn-exit-done").addEventListener("click", function () {
+          task.items.forEach(function (i) { i.checked = true; });
+          task.done = true;
+          closeSheet();
+          renderActiveTab();
+          showBanner(state.companionName, "Sip! Cleared \"" + task.title + "\".", "ok");
+        });
+        document.getElementById("btn-exit-carry").addEventListener("click", function () {
+          openCarryOver(task.id, "Next Visit");
+        });
+        document.getElementById("btn-exit-keep").addEventListener("click", function () {
+          task.passes += 1;
+          closeSheet();
+          showBanner(state.companionName, "Okay, logged in AI Memory for next pass.", "accent");
+        });
+      }
+
+      function openLiveCreator() {
+        state.sheet = { kind: "live", step: 1, branchIdx: 0 };
+        renderLiveCreator();
+      }
+
+      function renderLiveCreator() {
+        const st = state.sheet;
+        const branch = state.liveBranches[st.branchIdx];
+        const wavePaused = st.step === 3;
+        const bars = [0, 0.15, 0.3, 0.1, 0.25, 0.4, 0.18].map(function (d) {
+          return '<span class="wave-bar' + (wavePaused ? " wave-paused" : "") + '" style="animation-delay:' + d + 's"></span>';
+        }).join("");
+
+        let transcriptHtml = "";
+        if (st.step >= 1) {
+          transcriptHtml += '<div class="p-card rounded-2xl rounded-tl-sm px-3 py-2 text-xs p-text max-w-[90%]">' +
+            "Halo " + esc(state.nickname) + ", lagi dengerin nih. Mau diingetin apa &amp; di mana?" +
+          "</div>";
+        }
+        if (st.step >= 2) {
+          transcriptHtml += '<div class="flex justify-end">' +
+            '<div class="p-accent-bg rounded-2xl rounded-tr-sm px-3 py-2 text-xs max-w-[90%]">' +
+              "Eh besok ingetin beli vitamin sama obat flu di apotek ya." +
+            "</div>" +
+          "</div>";
+        }
+        if (st.step >= 3) {
+          transcriptHtml += '<div class="p-card rounded-2xl rounded-tl-sm px-3 py-2 text-xs p-text max-w-[92%]">' +
+            "Oke, udah aku masukin ke <strong>" + esc(branch) + "</strong> buat besok ya. Minum air hangat dulu!" +
+          "</div>";
+        }
+
+        const draftHtml = st.step === 3
+          ? '<div class="p-card border rounded-2xl p-3 space-y-2.5">' +
+              '<div class="flex items-start justify-between gap-2">' +
+                '<div>' +
+                  '<div class="text-xs font-semibold p-accent-text">Draft Reminder Ready</div>' +
+                  '<div class="text-sm font-semibold p-text mt-0.5">Beli vitamin &amp; obat flu</div>' +
+                "</div>" +
+                '<span class="px-2 py-0.5 rounded-md p-card-2 text-xs p-muted">Tomorrow</span>' +
+              "</div>" +
+              '<div class="flex flex-wrap gap-1.5">' +
+                '<span class="px-2 py-0.5 rounded-md p-card-2 text-xs p-text">Vitamin</span>' +
+                '<span class="px-2 py-0.5 rounded-md p-card-2 text-xs p-text">Obat flu</span>' +
+                '<span class="px-2 py-0.5 rounded-md p-accent-soft border text-xs">#Pharmacy</span>' +
+              "</div>" +
+              '<!-- Mini Map Preview with Manual Branch Override -->' +
+              '<div class="rounded-xl overflow-hidden border p-border flex items-center justify-between gap-2 p-2.5" style="background:var(--p-map-bg)">' +
+                '<div class="flex items-center gap-2 min-w-0">' +
+                  '<span class="h-3 w-3 rounded-full shrink-0" style="background:var(--p-accent)"></span>' +
+                  '<span class="text-xs font-medium p-text truncate">' + esc(branch) + " (500m / 150m)</span>" +
+                "</div>" +
+                '<button type="button" id="btn-swap-branch" class="px-2.5 py-1 rounded-lg p-surface border p-border text-xs font-medium p-text cursor-pointer shrink-0">Swap Branch</button>' +
+              "</div>" +
+            "</div>"
+          : "";
+
+        openSheetWrapper(
+          '<div class="flex items-center justify-between gap-2">' +
+            '<div class="flex items-center gap-2.5">' +
+              '<div class="h-9 w-9 rounded-full p-accent-soft border flex items-center justify-center text-xs font-bold shrink-0">' + esc(companionInitial()) + "</div>" +
+              '<div>' +
+                '<div class="text-sm font-semibold p-text">' + esc(state.companionName) + "</div>" +
+                '<div class="text-xs p-accent-text">Live Voice &middot; gemini-live-1</div>' +
+              "</div>" +
+            "</div>" +
+            '<button type="button" id="sheet-close" class="h-8 w-8 rounded-full p-card-2 p-muted flex items-center justify-center cursor-pointer text-sm">&times;</button>' +
+          "</div>" +
+
+          '<div class="flex items-center justify-center gap-1.5 py-2">' + bars + "</div>" +
+
+          '<div class="space-y-2">' + transcriptHtml + "</div>" +
+          draftHtml +
+
+          '<div class="flex items-center gap-2 pt-1">' +
+            (st.step < 3
+              ? '<button type="button" id="btn-live-next" class="flex-1 h-11 rounded-2xl p-accent-bg text-sm font-semibold cursor-pointer">' +
+                  (st.step === 1 ? "Speak Sample Request" : "Build Draft + Pin Map") +
+                "</button>"
+              : '<button type="button" id="btn-live-save" class="flex-1 h-11 rounded-2xl text-sm font-semibold cursor-pointer" style="background:var(--p-ok);color:#FFFFFF">Save Reminder</button>') +
+            '<button type="button" id="btn-live-reset" class="px-3.5 h-11 rounded-2xl p-card border text-xs font-medium p-muted cursor-pointer">Reset</button>' +
+          "</div>"
+        );
+
+        document.getElementById("sheet-close").addEventListener("click", closeSheet);
+        document.getElementById("btn-live-reset").addEventListener("click", openLiveCreator);
+        const nextBtn = document.getElementById("btn-live-next");
+        if (nextBtn) {
+          nextBtn.addEventListener("click", function () {
+            st.step += 1;
+            renderLiveCreator();
+          });
+        }
+        const swapBtn = document.getElementById("btn-swap-branch");
+        if (swapBtn) {
+          swapBtn.addEventListener("click", function () {
+            st.branchIdx = (st.branchIdx + 1) % state.liveBranches.length;
+            renderLiveCreator();
+          });
+        }
+        const saveBtn = document.getElementById("btn-live-save");
+        if (saveBtn) {
+          saveBtn.addEventListener("click", function () {
+            state.tasks.unshift({
+              id: "t-live-" + Date.now(),
+              title: "Beli vitamin & obat flu",
+              trigger: "Enter",
+              placeId: "apotek",
+              placeLabel: branch,
+              extraPlaces: 0,
+              tag: "#Pharmacy",
+              due: "Tomorrow",
+              recurring: false,
+              cached: true,
+              synced: state.settings.googleTasksSync,
+              done: false,
+              passes: 0,
+              items: [
+                { id: "lv1-" + Date.now(), text: "Vitamin", checked: false },
+                { id: "lv2-" + Date.now(), text: "Obat flu", checked: false }
+              ]
+            });
+            closeSheet();
+            state.activeTab = "tasks";
+            state.taskFilter = "active";
+            renderActiveTab();
+            showBanner(state.companionName, "Saved at " + branch + " — Escape Plan .wav cached!", "ok");
+          });
+        }
+      }
+
+      function openManualAdd() {
+        openSheetWrapper(
+          '<div class="flex items-center justify-between">' +
+            '<h3 class="text-base font-semibold p-text">New Location Reminder</h3>' +
+            '<button type="button" id="sheet-close" class="h-8 w-8 rounded-full p-card-2 p-muted flex items-center justify-center cursor-pointer text-sm">&times;</button>' +
+          "</div>" +
+          '<form id="form-manual-task" class="space-y-3">' +
+            '<label class="block space-y-1">' +
+              '<span class="text-xs p-muted">Task Title</span>' +
+              '<input id="man-title" required placeholder="e.g. Beli baterai remote" class="w-full px-3 py-2 rounded-xl p-card border text-sm p-text focus:outline-none"/>' +
+            "</label>" +
+            '<label class="block space-y-1">' +
+              '<span class="text-xs p-muted">Checklist Items (comma-separated)</span>' +
+              '<input id="man-items" placeholder="Baterai AA, Lakban" class="w-full px-3 py-2 rounded-xl p-card border text-sm p-text focus:outline-none"/>' +
+            "</label>" +
+            '<div class="grid grid-cols-2 gap-2">' +
+              '<label class="block space-y-1">' +
+                '<span class="text-xs p-muted">Place</span>' +
+                '<select id="man-place" class="w-full px-2.5 py-2 rounded-xl p-card border text-xs p-text">' +
+                  state.places.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>"; }).join("") +
+                "</select>" +
+              "</label>" +
+              '<label class="block space-y-1">' +
+                '<span class="text-xs p-muted">Trigger</span>' +
+                '<select id="man-trigger" class="w-full px-2.5 py-2 rounded-xl p-card border text-xs p-text">' +
+                  '<option value="Enter">On Enter</option>' +
+                  '<option value="Exit 150m">On Exit (150m)</option>' +
+                  '<option value="Dwell 5m">On Dwell (5m)</option>' +
+                "</select>" +
+              "</label>" +
+            "</div>" +
+            '<button type="submit" class="w-full h-11 rounded-2xl p-accent-bg text-sm font-semibold cursor-pointer">Save &amp; Cache Escape Plan</button>' +
+          "</form>"
+        );
+        document.getElementById("sheet-close").addEventListener("click", closeSheet);
+        document.getElementById("form-manual-task").addEventListener("submit", function (e) {
+          e.preventDefault();
+          const title = document.getElementById("man-title").value.trim();
+          if (!title) return;
+          const rawItems = document.getElementById("man-items").value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+          const placeId = document.getElementById("man-place").value;
+          const place = state.places.find(function (p) { return p.id === placeId; }) || state.places[0];
+          const trigger = document.getElementById("man-trigger").value;
+          state.tasks.unshift({
+            id: "t-m-" + Date.now(),
+            title: title,
+            trigger: trigger,
+            placeId: place.id,
+            placeLabel: place.name,
+            extraPlaces: 0,
+            tag: place.tag,
+            due: "Anytime",
+            recurring: false,
+            cached: true,
+            synced: state.settings.googleTasksSync,
+            done: false,
+            passes: 0,
+            items: (rawItems.length ? rawItems : [title]).map(function (txt, idx) {
+              return { id: "mi-" + Date.now() + idx, text: txt, checked: false };
+            })
+          });
+          closeSheet();
+          state.taskFilter = "active";
+          renderActiveTab();
+          showBanner(state.companionName, "Added \"" + title + "\" at " + place.name + ".", "ok");
+        });
+      }
+
+      // Wire Workbench Controls
+      document.getElementById("btn-theme-dark").addEventListener("click", function () { state.theme = "dark"; applyThemeAndAccent(); renderActiveTab(); });
+      document.getElementById("btn-theme-light").addEventListener("click", function () { state.theme = "light"; applyThemeAndAccent(); renderActiveTab(); });
+      document.getElementById("input-companion-name").addEventListener("input", function (e) {
+        state.companionName = e.target.value || "Nadia";
+        renderActiveTab();
+      });
+      document.getElementById("input-user-nick").addEventListener("input", function (e) {
+        state.nickname = e.target.value || "Ruu";
+      });
+      document.querySelectorAll("#accent-swatches button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.accent = btn.getAttribute("data-accent");
+          applyThemeAndAccent();
+          renderActiveTab();
+        });
+      });
+      document.getElementById("toggle-tws").addEventListener("change", function (e) {
+        state.twsConnected = e.target.checked;
+        applyThemeAndAccent();
+        renderActiveTab();
+      });
+      document.getElementById("toggle-moving").addEventListener("change", function (e) {
+        state.outsideMoving = e.target.checked;
+        renderActiveTab();
+      });
+      document.getElementById("toggle-call").addEventListener("change", function (e) {
+        state.activeCall = e.target.checked;
+      });
+
+      // Wire Trigger Simulators
+      document.getElementById("sim-outer").addEventListener("click", function () {
+        const target = state.tasks.find(function (t) { return !t.done && !t.recurring; }) || state.tasks[0];
+        openTaskPopup(target.id, "outer");
+      });
+      document.getElementById("sim-inner").addEventListener("click", function () {
+        const target = state.tasks.find(function (t) { return !t.done && !t.recurring; }) || state.tasks[0];
+        openTaskPopup(target.id, "inner");
+      });
+      document.getElementById("sim-exit").addEventListener("click", openExitWarning);
+      document.getElementById("sim-care").addEventListener("click", function () {
+        showBanner(
+          state.companionName,
+          "Udah sore banget nih, " + state.nickname + ". Jangan lupa minum air & makan malam ya!",
+          "care"
+        );
+      });
+
+      // Wire Nav & FAB
+      document.querySelectorAll(".nav-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.activeTab = btn.getAttribute("data-tab");
+          renderActiveTab();
+        });
+      });
+      document.getElementById("btn-live-fab").addEventListener("click", openLiveCreator);
+      document.getElementById("btn-manual-add").addEventListener("click", openManualAdd);
+
+      // Click scrim to dismiss
+      sheetLayer.addEventListener("click", function (e) {
+        if (e.target === sheetLayer) closeSheet();
+      });
+
+      applyThemeAndAccent();
+      renderActiveTab();
+    })();
+  </script>
+</body>
+</html>
