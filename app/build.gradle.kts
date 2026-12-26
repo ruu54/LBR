@@ -28,6 +28,13 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("m0Share") {
+            initWith(getByName("release"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release", "debug")
+        }
     }
 
     compileOptions {
