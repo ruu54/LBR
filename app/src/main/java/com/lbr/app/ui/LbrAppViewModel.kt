@@ -137,9 +137,6 @@ class LbrAppViewModel @Inject constructor(
     private val _hasGeminiKey = MutableStateFlow(secretStorage.hasSecret(SecretStorage.KEY_GEMINI_API))
     val hasGeminiKey: StateFlow<Boolean> = _hasGeminiKey.asStateFlow()
 
-    private val _hasMapsKey = MutableStateFlow(secretStorage.hasSecret(SecretStorage.KEY_MAPS_API))
-    val hasMapsKey: StateFlow<Boolean> = _hasMapsKey.asStateFlow()
-
     val hasCrashLog: StateFlow<Boolean> = AppDebugLogStore.hasCrashLog
 
     val liveSessionClient: GeminiLiveSessionClient = GeminiLiveSessionClient(
@@ -267,18 +264,6 @@ class LbrAppViewModel @Inject constructor(
                     Toast.makeText(context, "Failed: ${err.message?.take(80)}", Toast.LENGTH_LONG).show()
                 }
         }
-    }
-
-    fun saveMapsKey(key: String) {
-        secretStorage.putSecret(SecretStorage.KEY_MAPS_API, key)
-        _hasMapsKey.value = secretStorage.hasSecret(SecretStorage.KEY_MAPS_API)
-        Toast.makeText(context, "Maps API key encrypted in Keystore", Toast.LENGTH_SHORT).show()
-    }
-
-    fun clearMapsKey() {
-        secretStorage.deleteSecret(SecretStorage.KEY_MAPS_API)
-        _hasMapsKey.value = false
-        Toast.makeText(context, "Maps API key deleted", Toast.LENGTH_SHORT).show()
     }
 
     // Places & Tags
@@ -453,9 +438,9 @@ class LbrAppViewModel @Inject constructor(
 
     fun buildDebugLogReport(healthLines: List<String>): String {
         val pkgInfo = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
-        val versionName = pkgInfo?.versionName ?: "1.0.2"
+        val versionName = pkgInfo?.versionName ?: "1.0.3"
         val versionCode = if (pkgInfo == null) {
-            6L
+            7L
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             pkgInfo.longVersionCode
         } else {
@@ -500,7 +485,6 @@ class LbrAppViewModel @Inject constructor(
             secretStorage.deleteSecret(SecretStorage.KEY_GEMINI_API)
             secretStorage.deleteSecret(SecretStorage.KEY_MAPS_API)
             _hasGeminiKey.value = false
-            _hasMapsKey.value = false
             taskDao.deleteAll()
             placeDao.deleteAll()
             placeDao.deleteAllTags()

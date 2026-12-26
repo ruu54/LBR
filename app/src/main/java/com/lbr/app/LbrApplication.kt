@@ -27,7 +27,7 @@ class LbrApplication : Application(), Configuration.Provider {
         AppDebugLogStore.i("App", "LbrApplication started")
         ReminderDeliveryEngine.ensureChannels(this)
         val osmConfig = OsmConfiguration.getInstance()
-        osmConfig.userAgentValue = "$packageName/1.0.2"
+        osmConfig.userAgentValue = "$packageName/1.0.3"
         val basePath = File(cacheDir, "osmdroid").apply { mkdirs() }
         val tileCache = File(basePath, "tiles").apply { mkdirs() }
         osmConfig.osmdroidBasePath = basePath

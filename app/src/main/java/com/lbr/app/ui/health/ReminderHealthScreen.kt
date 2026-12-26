@@ -159,7 +159,6 @@ fun ReminderHealthScreen(
     onTestReminder: () -> Unit,
     onTestVoice: () -> Unit,
     onResyncGeofences: () -> Unit,
-    onOpenM0Lab: () -> Unit,
     onExportDebugLog: (List<String>) -> Unit,
     onBuildDebugLog: (List<String>) -> String,
     onClearDebugLogs: () -> Unit
@@ -345,16 +344,6 @@ fun ReminderHealthScreen(
 
         item {
             OutlinedButton(
-                onClick = onOpenM0Lab,
-                modifier = Modifier.fillMaxWidth(),
-                border = BorderStroke(1.dp, palette.border)
-            ) {
-                Text("Open M0 Lab", fontSize = 12.sp, color = palette.textPrimary)
-            }
-        }
-
-        item {
-            OutlinedButton(
                 onClick = onResyncGeofences,
                 modifier = Modifier.fillMaxWidth(),
                 border = BorderStroke(1.dp, palette.healthy)
@@ -399,7 +388,7 @@ fun ReminderHealthScreen(
         if (deliveries.isEmpty()) {
             item {
                 Text(
-                    "No persisted delivery events yet. Live probe logs are available inside Open M0 Lab.",
+                    "No persisted delivery events yet. Trigger a reminder or tap Test Reminder / Test Voice above.",
                     color = palette.textMuted,
                     fontSize = 12.sp
                 )

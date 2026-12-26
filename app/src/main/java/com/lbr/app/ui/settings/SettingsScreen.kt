@@ -22,20 +22,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +65,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lbr.app.domain.model.CompanionSettings
+import com.lbr.app.domain.model.GeminiModelCatalog
+import com.lbr.app.domain.model.PickerOption
 import com.lbr.app.domain.model.PrivacyMode
 import com.lbr.app.domain.model.ReminderIntensity
 import com.lbr.app.domain.model.TtsTier
@@ -63,12 +76,18 @@ import com.lbr.app.ui.theme.LbrColors
 import com.lbr.app.ui.theme.LocalLbrPalette
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class ActiveSettingPicker(
+    val title: String,
+    val selectedId: String,
+    val options: List<PickerOption>,
+    val onSelect: (String) -> Unit
+)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settings: CompanionSettings,
     hasGeminiKey: Boolean,
-    hasMapsKey: Boolean,
     healthAllGood: Boolean,
     onUpdateSettings: ((CompanionSettings) -> CompanionSettings) -> Unit,
     onSetVoiceOutputMode: (VoiceOutputMode) -> Unit,
@@ -77,10 +96,7 @@ fun SettingsScreen(
     onSaveGeminiKey: (String) -> Unit,
     onClearGeminiKey: () -> Unit,
     onTestGeminiKey: () -> Unit,
-    onSaveMapsKey: (String) -> Unit,
-    onClearMapsKey: () -> Unit,
     onOpenReminderHealth: () -> Unit,
-    onOpenM0Lab: () -> Unit,
     hasCrashLog: Boolean,
     onExportDebugLog: () -> Unit,
     onCopyDebugLog: () -> String,
@@ -95,8 +111,9 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     var geminiDraft by remember { mutableStateOf("") }
-    var mapsDraft by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
+    var activePicker by remember { mutableStateOf<ActiveSettingPicker?>(null) }
+    var pickerFilter by remember { mutableStateOf("") }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -123,6 +140,121 @@ fun SettingsScreen(
         )
     }
 
+    activePicker?.let { picker ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val filteredOptions = remember(picker, pickerFilter) {
+            val q = pickerFilter.trim().lowercase()
+            if (q.isEmpty()) picker.options
+            else picker.options.filter {
+                it.label.lowercase().contains(q) ||
+                    it.subtitle.lowercase().contains(q) ||
+                    it.id.lowercase().contains(q)
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { activePicker = null; pickerFilter = "" },
+            sheetState = sheetState,
+            containerColor = palette.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = picker.title,
+                        color = palette.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    IconButton(onClick = { activePicker = null; pickerFilter = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = palette.textMuted)
+                    }
+                }
+                if (picker.options.size > 8) {
+                    OutlinedTextField(
+                        value = pickerFilter,
+                        onValueChange = { pickerFilter = it },
+                        placeholder = { Text("Filter voices by name or style...", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filteredOptions, key = { it.id }) { option ->
+                        val selected = option.id == picker.selectedId
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (selected) palette.accent.copy(alpha = 0.14f) else palette.card
+                            ),
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) palette.accent else palette.border
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    picker.onSelect(option.id)
+                                    activePicker = null
+                                    pickerFilter = ""
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = option.label,
+                                        color = palette.textPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = option.subtitle,
+                                        color = palette.textMuted,
+                                        fontSize = 11.sp
+                                    )
+                                    if (!option.id.equals(option.label, ignoreCase = true)) {
+                                        Text(
+                                            text = option.id,
+                                            color = palette.textMuted.copy(alpha = 0.78f),
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                                if (selected) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = "Selected",
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -134,7 +266,7 @@ fun SettingsScreen(
 
         item {
             Text("Settings", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("LBR v1.0.2 · Full App", color = palette.textMuted, fontSize = 12.sp)
+            Text("LBR v1.0.3 · Full App", color = palette.textMuted, fontSize = 12.sp)
         }
 
         // Group 1: Reminder Health & Diagnostics
@@ -215,13 +347,6 @@ fun SettingsScreen(
                     TextButton(onClick = onClearDebugLogs) {
                         Text("Clear Logs", fontSize = 12.sp, color = palette.textMuted)
                     }
-                }
-                OutlinedButton(
-                    onClick = onOpenM0Lab,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, palette.border)
-                ) {
-                    Text("Open M0 Feasibility Lab (Live Probes)", fontSize = 12.sp, color = palette.textPrimary)
                 }
             }
         }
@@ -348,62 +473,72 @@ fun SettingsScreen(
                     )
                 }
 
-                // Editable Gemini Model Pickers
-                Text("Gemini Models (editable)", color = palette.textMuted, fontSize = 12.sp)
-                OutlinedTextField(
-                    value = settings.brainModel,
-                    onValueChange = { v -> onUpdateSettings { it.copy(brainModel = v.trim()) } },
-                    label = { Text("Brain model") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("gemini-3.8-flash", "gemini-helium", "gemini-3.5-flash-lite").forEach { m ->
-                        FilterChip(
-                            selected = settings.brainModel == m,
-                            onClick = { onUpdateSettings { it.copy(brainModel = m) } },
-                            label = { Text(m, fontSize = 10.sp) }
+                // Tap-to-pick Gemini Model & Voice Selectors
+                Text("Gemini Models & Voices", color = palette.textMuted, fontSize = 12.sp)
+                PickerFieldRow(
+                    title = "Brain Model",
+                    option = GeminiModelCatalog.findOption(GeminiModelCatalog.BRAIN_MODELS, settings.brainModel),
+                    onClick = {
+                        pickerFilter = ""
+                        activePicker = ActiveSettingPicker(
+                            title = "Select Brain Model",
+                            selectedId = settings.brainModel,
+                            options = GeminiModelCatalog.BRAIN_MODELS,
+                            onSelect = { id -> onUpdateSettings { it.copy(brainModel = id) } }
                         )
                     }
-                }
-                OutlinedTextField(
-                    value = settings.ttsModel,
-                    onValueChange = { v -> onUpdateSettings { it.copy(ttsModel = v.trim()) } },
-                    label = { Text("TTS model") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts").forEach { m ->
-                        FilterChip(
-                            selected = settings.ttsModel == m,
-                            onClick = { onUpdateSettings { it.copy(ttsModel = m) } },
-                            label = { Text(m, fontSize = 10.sp) }
+                PickerFieldRow(
+                    title = "TTS Model",
+                    option = GeminiModelCatalog.findOption(GeminiModelCatalog.TTS_MODELS, settings.ttsModel),
+                    onClick = {
+                        pickerFilter = ""
+                        activePicker = ActiveSettingPicker(
+                            title = "Select TTS Model",
+                            selectedId = settings.ttsModel,
+                            options = GeminiModelCatalog.TTS_MODELS,
+                            onSelect = { id -> onUpdateSettings { it.copy(ttsModel = id) } }
                         )
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = settings.ttsVoiceName,
-                        onValueChange = { v -> onUpdateSettings { it.copy(ttsVoiceName = v.trim()) } },
-                        label = { Text("TTS voice") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = settings.liveVoiceName,
-                        onValueChange = { v -> onUpdateSettings { it.copy(liveVoiceName = v.trim()) } },
-                        label = { Text("Live voice") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedTextField(
-                    value = settings.liveModel,
-                    onValueChange = { v -> onUpdateSettings { it.copy(liveModel = v.trim()) } },
-                    label = { Text("Live assistant model") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                )
+                PickerFieldRow(
+                    title = "TTS Voice",
+                    option = GeminiModelCatalog.findOption(GeminiModelCatalog.TTS_VOICES, settings.ttsVoiceName),
+                    onClick = {
+                        pickerFilter = ""
+                        activePicker = ActiveSettingPicker(
+                            title = "Select TTS Voice",
+                            selectedId = settings.ttsVoiceName,
+                            options = GeminiModelCatalog.TTS_VOICES,
+                            onSelect = { id -> onUpdateSettings { it.copy(ttsVoiceName = id) } }
+                        )
+                    }
+                )
+                PickerFieldRow(
+                    title = "Live Assistant Model",
+                    option = GeminiModelCatalog.findOption(GeminiModelCatalog.LIVE_MODELS, settings.liveModel),
+                    onClick = {
+                        pickerFilter = ""
+                        activePicker = ActiveSettingPicker(
+                            title = "Select Live Assistant Model",
+                            selectedId = settings.liveModel,
+                            options = GeminiModelCatalog.LIVE_MODELS,
+                            onSelect = { id -> onUpdateSettings { it.copy(liveModel = id) } }
+                        )
+                    }
+                )
+                PickerFieldRow(
+                    title = "Live Assistant Voice",
+                    option = GeminiModelCatalog.findOption(GeminiModelCatalog.LIVE_VOICES, settings.liveVoiceName),
+                    onClick = {
+                        pickerFilter = ""
+                        activePicker = ActiveSettingPicker(
+                            title = "Select Live Assistant Voice",
+                            selectedId = settings.liveVoiceName,
+                            options = GeminiModelCatalog.LIVE_VOICES,
+                            onSelect = { id -> onUpdateSettings { it.copy(liveVoiceName = id) } }
+                        )
+                    }
                 )
             }
         }
@@ -438,35 +573,6 @@ fun SettingsScreen(
                             Text("Test Gemini", fontSize = 12.sp, color = palette.healthy)
                         }
                         OutlinedButton(onClick = onClearGeminiKey, border = BorderStroke(1.dp, palette.border)) {
-                            Text("Remove", fontSize = 12.sp, color = palette.care)
-                        }
-                    }
-                }
-
-                Text(
-                    if (hasMapsKey) "Maps/Places Key: Saved (optional — OSM map active)" else "Maps/Places Key: Optional (app uses OpenStreetMap)",
-                    color = if (hasMapsKey) palette.healthy else palette.textMuted,
-                    fontSize = 12.sp
-                )
-                OutlinedTextField(
-                    value = mapsDraft,
-                    onValueChange = { mapsDraft = it },
-                    label = { Text("Set/replace Maps API key (optional)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        enabled = mapsDraft.isNotBlank(),
-                        onClick = {
-                            onSaveMapsKey(mapsDraft)
-                            mapsDraft = ""
-                        },
-                        border = BorderStroke(1.dp, palette.border)
-                    ) { Text("Save Maps Key", fontSize = 12.sp, color = palette.textPrimary) }
-                    if (hasMapsKey) {
-                        OutlinedButton(onClick = onClearMapsKey, border = BorderStroke(1.dp, palette.border)) {
                             Text("Remove", fontSize = 12.sp, color = palette.care)
                         }
                     }
@@ -665,5 +771,41 @@ private fun ToggleRow(
             Text(subtitle, color = palette.textMuted, fontSize = 11.sp)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun PickerFieldRow(
+    title: String,
+    option: PickerOption,
+    onClick: () -> Unit
+) {
+    val palette = LocalLbrPalette.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = palette.surface),
+        border = BorderStroke(1.dp, palette.border),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = palette.textMuted, fontSize = 11.sp)
+                Text(option.label, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(option.subtitle, color = palette.textMuted, fontSize = 11.sp)
+            }
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Choose $title",
+                tint = palette.textMuted
+            )
+        }
     }
 }
