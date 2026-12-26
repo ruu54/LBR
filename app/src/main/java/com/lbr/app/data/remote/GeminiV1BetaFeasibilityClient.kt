@@ -23,6 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -44,6 +45,11 @@ class GeminiV1BetaFeasibilityClient(
             .readTimeout(timeoutMs * 3, TimeUnit.MILLISECONDS)
             .callTimeout(timeoutMs * 4, TimeUnit.MILLISECONDS)
             .build()
+    }
+
+    private fun sanitizeError(message: String?, apiKey: String): String {
+        val raw = message.orEmpty()
+        return if (apiKey.isNotBlank()) raw.replace(apiKey, "[REDACTED]") else raw
     }
 
     override suspend fun generateReminderScript(
@@ -73,7 +79,7 @@ class GeminiV1BetaFeasibilityClient(
             clientFor(config.timeoutMs).newCall(request).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IOException("Brain HTTP ${resp.code}: ${raw.take(200)}")
+                    throw IOException("Brain HTTP ${resp.code}: ${sanitizeError(raw.take(200), config.apiKey)}")
                 }
                 val text = extractOutputText(raw)
                 val cleaned = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
@@ -106,7 +112,7 @@ class GeminiV1BetaFeasibilityClient(
             clientFor(config.timeoutMs).newCall(request).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IOException("TTS WAV HTTP ${resp.code}: ${raw.take(200)}")
+                    throw IOException("TTS WAV HTTP ${resp.code}: ${sanitizeError(raw.take(200), config.apiKey)}")
                 }
                 val base64Audio = extractLastAudioBase64(raw)
                     ?: throw IOException("No audio block returned in TTS WAV response")
@@ -138,7 +144,7 @@ class GeminiV1BetaFeasibilityClient(
             clientFor(config.timeoutMs).newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val err = resp.body?.string().orEmpty().take(200)
-                    throw IOException("TTS Stream HTTP ${resp.code}: $err")
+                    throw IOException("TTS Stream HTTP ${resp.code}: ${sanitizeError(err, config.apiKey)}")
                 }
                 val source = resp.body?.source() ?: throw IOException("Empty streaming response body")
                 var totalBytes = 0
@@ -173,54 +179,131 @@ class GeminiV1BetaFeasibilityClient(
         runCatching {
             val start = System.currentTimeMillis()
             val deferred = CompletableDeferred<LiveProbeResult>()
-            val wsUrl = "${config.baseWsUrl.trimEnd('/')}/v1beta/interactions/live"
+            val wsUrl = "${config.baseWsUrl.trimEnd('/')}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+            val normalizedModel = if (config.liveModel.startsWith("models/")) {
+                config.liveModel
+            } else {
+                "models/${config.liveModel}"
+            }
             val request = Request.Builder()
                 .url(wsUrl)
                 .header("x-goog-api-key", config.apiKey)
                 .build()
 
+            fun handlePayload(webSocket: WebSocket, rawText: String) {
+                if (deferred.isCompleted) return
+                val obj = runCatching { json.parseToJsonElement(rawText).jsonObject }.getOrNull()
+                when {
+                    obj == null -> {
+                        deferred.complete(
+                            LiveProbeResult(
+                                connected = true,
+                                serverEvent = "message",
+                                latencyMs = System.currentTimeMillis() - start
+                            )
+                        )
+                    }
+                    obj.containsKey("setupComplete") -> {
+                        deferred.complete(
+                            LiveProbeResult(
+                                connected = true,
+                                serverEvent = "setupComplete",
+                                latencyMs = System.currentTimeMillis() - start
+                            )
+                        )
+                    }
+                    obj.containsKey("error") -> {
+                        val errText = sanitizeError(obj["error"].toString().take(200), config.apiKey)
+                        deferred.completeExceptionally(IOException("Live WS error: $errText"))
+                    }
+                    else -> {
+                        val firstKey = obj.keys.firstOrNull() ?: "message"
+                        deferred.complete(
+                            LiveProbeResult(
+                                connected = true,
+                                serverEvent = firstKey,
+                                latencyMs = System.currentTimeMillis() - start
+                            )
+                        )
+                    }
+                }
+                webSocket.close(1000, "M0 probe done")
+            }
+
             val ws = clientFor(config.timeoutMs).newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    val createEvent = buildJsonObject {
-                        put("event_type", "interaction.create")
-                        put("model", config.liveModel)
-                        put("store", false)
+                    val setupMessage = buildJsonObject {
                         put(
-                            "generation_config",
+                            "setup",
                             buildJsonObject {
-                                put("thinking_level", "minimal")
+                                put("model", normalizedModel)
                                 put(
-                                    "speech_config",
-                                    buildJsonArray {
-                                        add(buildJsonObject { put("voice", config.voiceName) })
+                                    "generationConfig",
+                                    buildJsonObject {
+                                        put(
+                                            "responseModalities",
+                                            buildJsonArray { add(JsonPrimitive("AUDIO")) }
+                                        )
+                                        put(
+                                            "thinkingConfig",
+                                            buildJsonObject {
+                                                put("thinkingLevel", "MINIMAL")
+                                            }
+                                        )
+                                        put(
+                                            "speechConfig",
+                                            buildJsonObject {
+                                                put(
+                                                    "voiceConfig",
+                                                    buildJsonObject {
+                                                        put(
+                                                            "prebuiltVoiceConfig",
+                                                            buildJsonObject {
+                                                                put("voiceName", config.liveVoiceName)
+                                                            }
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        )
                                     }
                                 )
                             }
                         )
                     }
-                    webSocket.send(createEvent.toString())
+                    webSocket.send(setupMessage.toString())
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    val eventType = runCatching {
-                        json.parseToJsonElement(text).jsonObject["event_type"]?.jsonPrimitive?.contentOrNull
-                    }.getOrNull() ?: "message"
+                    handlePayload(webSocket, text)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    handlePayload(webSocket, bytes.utf8())
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     if (!deferred.isCompleted) {
-                        deferred.complete(
-                            LiveProbeResult(
-                                connected = true,
-                                serverEvent = eventType,
-                                latencyMs = System.currentTimeMillis() - start
-                            )
+                        deferred.completeExceptionally(
+                            IOException("Live WS closed ($code): ${sanitizeError(reason, config.apiKey)}")
                         )
                     }
-                    webSocket.close(1000, "M0 probe done")
+                    webSocket.close(code, null)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (!deferred.isCompleted) {
+                        deferred.completeExceptionally(
+                            IOException("Live WS closed ($code): ${sanitizeError(reason, config.apiKey)}")
+                        )
+                    }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!deferred.isCompleted) {
                         val codePart = response?.code?.let { "HTTP $it " }.orEmpty()
-                        deferred.completeExceptionally(IOException("Live WS failed: $codePart${t.message}"))
+                        val msg = sanitizeError(t.message, config.apiKey)
+                        deferred.completeExceptionally(IOException("Live WS failed: $codePart$msg"))
                     }
                 }
             })

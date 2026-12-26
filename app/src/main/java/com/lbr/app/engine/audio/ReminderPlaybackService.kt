@@ -35,6 +35,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Android 15-compliant mediaPlayback foreground service owning:
@@ -56,6 +57,7 @@ class ReminderPlaybackService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = Channel<SpeechJob>(Channel.UNLIMITED)
+    private val pendingJobs = AtomicInteger(0)
     private val isAbortedForDisconnect = AtomicBoolean(false)
 
     private lateinit var audioManager: AudioManager
@@ -107,7 +109,8 @@ class ReminderPlaybackService : Service() {
         val allowSpeaker = intent?.getBooleanExtra(EXTRA_ALLOW_SPEAKER, false) ?: false
 
         if (!text.isNullOrBlank() || !wavPath.isNullOrBlank()) {
-            queue.trySend(
+            pendingJobs.incrementAndGet()
+            val sent = queue.trySend(
                 SpeechJob(
                     id = UUID.randomUUID().toString(),
                     label = label,
@@ -117,6 +120,9 @@ class ReminderPlaybackService : Service() {
                     allowSpeaker = allowSpeaker
                 )
             )
+            if (sent.isFailure) {
+                pendingJobs.decrementAndGet()
+            }
         }
         return START_NOT_STICKY
     }
@@ -160,10 +166,13 @@ class ReminderPlaybackService : Service() {
     private fun startQueueLoop() {
         serviceScope.launch {
             for (job in queue) {
-                processJob(job)
-                if (queue.isEmpty) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                try {
+                    processJob(job)
+                } finally {
+                    if (pendingJobs.decrementAndGet() <= 0) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
             }
         }

@@ -67,4 +67,83 @@ class AdaptiveProximityEngineTest {
         assertFalse(AdaptiveProximityEngine.shouldRunAdaptiveTracking(insideAnchor = false, isMoving = true, hasActiveTasksToday = false, nearestDistanceMeters = 1200.0))
         assertFalse(AdaptiveProximityEngine.shouldRunAdaptiveTracking(insideAnchor = false, isMoving = true, hasActiveTasksToday = true, nearestDistanceMeters = 4500.0))
     }
+
+    @Test
+    fun evaluateLogDecision_recordsTransitionsLagSpikesAndHeartbeatsOnly() {
+        val t0 = 1_000_000L
+
+        // First fix always logs
+        val first = AdaptiveProximityEngine.evaluateLogDecision(
+            previousBand = null,
+            currentBand = ProximityBand.PASSIVE_FAR,
+            fixAgeMs = 1_200L,
+            batchSize = 1,
+            lastLoggedAtMs = 0L,
+            nowMs = t0
+        )
+        assertTrue(first.shouldRecordEvent)
+        assertEquals("PROBE_FIRST_FIX", first.reason)
+        assertFalse(first.isBatchSpike)
+
+        // Same band, fresh single fix within heartbeat window -> suppressed
+        val suppressed = AdaptiveProximityEngine.evaluateLogDecision(
+            previousBand = ProximityBand.PASSIVE_FAR,
+            currentBand = ProximityBand.PASSIVE_FAR,
+            fixAgeMs = 2_000L,
+            batchSize = 1,
+            lastLoggedAtMs = t0,
+            nowMs = t0 + 12_000L
+        )
+        assertFalse(suppressed.shouldRecordEvent)
+        assertEquals("SUPPRESSED_TICK", suppressed.reason)
+
+        // Band transition logs immediately
+        val bandChange = AdaptiveProximityEngine.evaluateLogDecision(
+            previousBand = ProximityBand.PASSIVE_FAR,
+            currentBand = ProximityBand.BALANCED_APPROACH,
+            fixAgeMs = 1_000L,
+            batchSize = 1,
+            lastLoggedAtMs = t0,
+            nowMs = t0 + 10_000L
+        )
+        assertTrue(bandChange.shouldRecordEvent)
+        assertTrue(bandChange.reason.contains("BAND_CHANGE"))
+
+        // Lag spike or batchSize > 1 logs after 30s cooldown
+        val batchSpike = AdaptiveProximityEngine.evaluateLogDecision(
+            previousBand = ProximityBand.PASSIVE_FAR,
+            currentBand = ProximityBand.PASSIVE_FAR,
+            fixAgeMs = 18_500L,
+            batchSize = 5,
+            lastLoggedAtMs = t0,
+            nowMs = t0 + 35_000L
+        )
+        assertTrue(batchSpike.shouldRecordEvent)
+        assertTrue(batchSpike.isBatchSpike)
+        assertEquals(18L, batchSpike.fixAgeSec)
+        assertTrue(batchSpike.reason.contains("LAG_SPIKE"))
+
+        // Lag spike inside 30s cooldown is suppressed
+        val cooledDown = AdaptiveProximityEngine.evaluateLogDecision(
+            previousBand = ProximityBand.PASSIVE_FAR,
+            currentBand = ProximityBand.PASSIVE_FAR,
+            fixAgeMs = 18_500L,
+            batchSize = 5,
+            lastLoggedAtMs = t0,
+            nowMs = t0 + 10_000L
+        )
+        assertFalse(cooledDown.shouldRecordEvent)
+
+        // Heartbeat after 60s logs even with fresh single fix
+        val heartbeat = AdaptiveProximityEngine.evaluateLogDecision(
+            previousBand = ProximityBand.PASSIVE_FAR,
+            currentBand = ProximityBand.PASSIVE_FAR,
+            fixAgeMs = 500L,
+            batchSize = 1,
+            lastLoggedAtMs = t0,
+            nowMs = t0 + 61_000L
+        )
+        assertTrue(heartbeat.shouldRecordEvent)
+        assertEquals("HEARTBEAT", heartbeat.reason)
+    }
 }

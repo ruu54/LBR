@@ -90,4 +90,57 @@ object AdaptiveProximityEngine {
     ): Boolean {
         return !insideAnchor && isMoving && hasActiveTasksToday && nearestDistanceMeters <= FAR_THRESHOLD_METERS
     }
+
+    data class ProximityLogDecision(
+        val shouldRecordEvent: Boolean,
+        val reason: String,
+        val fixAgeSec: Long,
+        val isBatchSpike: Boolean
+    )
+
+    fun evaluateLogDecision(
+        previousBand: ProximityBand?,
+        currentBand: ProximityBand,
+        fixAgeMs: Long,
+        batchSize: Int,
+        lastLoggedAtMs: Long,
+        nowMs: Long,
+        heartbeatIntervalMs: Long = 60_000L,
+        lagThresholdMs: Long = 15_000L
+    ): ProximityLogDecision {
+        val fixAgeSec = fixAgeMs.coerceAtLeast(0L) / 1000L
+        val isBatchSpike = fixAgeMs >= lagThresholdMs || batchSize > 1
+        return when {
+            previousBand == null -> ProximityLogDecision(
+                shouldRecordEvent = true,
+                reason = "PROBE_FIRST_FIX",
+                fixAgeSec = fixAgeSec,
+                isBatchSpike = isBatchSpike
+            )
+            previousBand != currentBand -> ProximityLogDecision(
+                shouldRecordEvent = true,
+                reason = "BAND_CHANGE (${previousBand.name} -> ${currentBand.name})",
+                fixAgeSec = fixAgeSec,
+                isBatchSpike = isBatchSpike
+            )
+            isBatchSpike && (nowMs - lastLoggedAtMs >= 30_000L) -> ProximityLogDecision(
+                shouldRecordEvent = true,
+                reason = "LAG_SPIKE (age=${fixAgeSec}s, batch=$batchSize)",
+                fixAgeSec = fixAgeSec,
+                isBatchSpike = true
+            )
+            nowMs - lastLoggedAtMs >= heartbeatIntervalMs -> ProximityLogDecision(
+                shouldRecordEvent = true,
+                reason = "HEARTBEAT",
+                fixAgeSec = fixAgeSec,
+                isBatchSpike = isBatchSpike
+            )
+            else -> ProximityLogDecision(
+                shouldRecordEvent = false,
+                reason = "SUPPRESSED_TICK",
+                fixAgeSec = fixAgeSec,
+                isBatchSpike = isBatchSpike
+            )
+        }
+    }
 }

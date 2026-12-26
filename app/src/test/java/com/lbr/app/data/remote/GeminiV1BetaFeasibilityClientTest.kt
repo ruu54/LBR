@@ -15,6 +15,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import okio.ByteString.Companion.encodeUtf8
 import java.util.Base64
 
 class GeminiV1BetaFeasibilityClientTest {
@@ -137,5 +138,71 @@ class GeminiV1BetaFeasibilityClientTest {
         assertNotNull(stats.timeToFirstAudioMs)
         assertArrayEquals(c1, received[0])
         assertArrayEquals(c2, received[1])
+    }
+
+    @Test
+    fun probeHandshake_sendsBidiSetupAndParsesBinarySetupComplete() = runTest {
+        var receivedSetup: String? = null
+
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(object : okhttp3.WebSocketListener() {
+                override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                    receivedSetup = text
+                    webSocket.send("""{"setupComplete":{}}""".encodeUtf8())
+                }
+
+                override fun onClosing(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+            })
+        )
+
+        val wsBaseUrl = server.url("/").toString().replaceFirst("http://", "ws://")
+        val cfg = testConfig().copy(
+            apiKey = "secret-live-key",
+            baseWsUrl = wsBaseUrl,
+            liveModel = "gemini-live-1",
+            liveVoiceName = "Fola"
+        )
+        val res = client.probeHandshake(cfg)
+        assertTrue("Expected success, got: ${res.exceptionOrNull()}", res.isSuccess)
+        val probe = res.getOrThrow()
+        assertTrue(probe.connected)
+        assertEquals("setupComplete", probe.serverEvent)
+
+        val recorded = server.takeRequest()
+        assertEquals(
+            "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+            recorded.path
+        )
+        assertEquals("secret-live-key", recorded.getHeader("x-goog-api-key"))
+        val setup = receivedSetup.orEmpty()
+        assertTrue("Expected models/ prefix in $setup", setup.contains(""""model":"models/gemini-live-1""""))
+        assertTrue("Expected UPPERCASE MINIMAL in $setup", setup.contains(""""thinkingLevel":"MINIMAL""""))
+        assertTrue("Expected Fola voice in $setup", setup.contains(""""voiceName":"Fola""""))
+    }
+
+    @Test
+    fun probeHandshake_failsFastOnCloseAndRedactsApiKey() = runTest {
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(object : okhttp3.WebSocketListener() {
+                override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                    webSocket.close(1007, "Bad setup for secret-live-key")
+                }
+            })
+        )
+
+        val wsBaseUrl = server.url("/").toString().replaceFirst("http://", "ws://")
+        val cfg = testConfig().copy(
+            apiKey = "secret-live-key",
+            baseWsUrl = wsBaseUrl,
+            timeoutMs = 5_000L
+        )
+        val res = client.probeHandshake(cfg)
+        assertTrue(res.isFailure)
+        val msg = res.exceptionOrNull()?.message.orEmpty()
+        assertTrue("Expected close code 1007 in '$msg'", msg.contains("1007"))
+        assertTrue("Expected key redaction in '$msg'", !msg.contains("secret-live-key"))
+        assertTrue("Expected [REDACTED] in '$msg'", msg.contains("[REDACTED]"))
     }
 }

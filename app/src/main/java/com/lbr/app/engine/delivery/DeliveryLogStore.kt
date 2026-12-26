@@ -7,13 +7,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 /**
  * In-memory M0 delivery & diagnostics log (backed by Room reminder_deliveries table in M1/M3).
  */
 object DeliveryLogStore {
-    private const val MAX_ENTRIES = 100
+    private const val MAX_ENTRIES = 250
     private val _records = MutableStateFlow<List<DeliveryRecord>>(emptyList())
     val records: StateFlow<List<DeliveryRecord>> = _records.asStateFlow()
 
@@ -41,6 +44,28 @@ object DeliveryLogStore {
 
     fun updateProximityStatus(status: String) {
         _proximityStatus.value = status
+    }
+
+    fun formatPlainTextReport(
+        healthLines: List<String>,
+        deviceSummary: String
+    ): String {
+        val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        return buildString {
+            appendLine("LBR M0 Feasibility Report")
+            appendLine("Device: $deviceSummary")
+            appendLine("Proximity: ${_proximityStatus.value}")
+            appendLine()
+            appendLine("=== REMINDER HEALTH ===")
+            healthLines.forEach { appendLine(it) }
+            appendLine()
+            appendLine("=== EVENTS (${_records.value.size}) ===")
+            _records.value.forEach { rec ->
+                val ts = timeFmt.format(Date(rec.timestampMs))
+                val latency = rec.latencyMs?.let { "${it}ms" } ?: "-"
+                appendLine("[$ts] ${rec.label} | ${rec.channel.name} | ${rec.outcome.name} | $latency | ${rec.detail}")
+            }
+        }.trimEnd()
     }
 
     fun clear() {

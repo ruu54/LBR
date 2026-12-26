@@ -14,7 +14,8 @@ data class ProviderConfig(
     val ttsModel: String = "gemini-3.8-flash-lite-tts",
     val liveModel: String = "gemini-live-1",
     val voiceName: String = "Kore",
-    val timeoutMs: Long = 5_000L
+    val liveVoiceName: String = "Fola",
+    val timeoutMs: Long = 12_000L
 )
 
 data class BrainScript(

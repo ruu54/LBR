@@ -6,10 +6,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -48,7 +51,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -96,12 +101,13 @@ private data class HealthCheckItem(
 @Composable
 fun M0FeasibilityLabScreen() {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val deliveryLogs by DeliveryLogStore.records.collectAsState()
     val proximityStatus by DeliveryLogStore.proximityStatus.collectAsState()
 
     var refreshTick by remember { mutableIntStateOf(0) }
-    var probeActive by remember { mutableStateOf(false) }
+    var probeActive by remember { mutableStateOf(AdaptiveProximityService.isRunning(context)) }
     var apiKey by remember { mutableStateOf("") }
     var brainModel by remember { mutableStateOf("gemini-3.5-flash-lite") }
     var ttsModel by remember { mutableStateOf("gemini-3.8-flash-lite-tts") }
@@ -132,6 +138,19 @@ fun M0FeasibilityLabScreen() {
 
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
+    fun buildReport(): String {
+        val healthLines = checks.map { item ->
+            "${if (item.ok) "OK" else "WARN"} | ${item.title}: ${item.detail}"
+        }
+        val device = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})"
+        return DeliveryLogStore.formatPlainTextReport(healthLines, device)
+    }
+
+    fun copyReportToClipboard() {
+        clipboardManager.setText(AnnotatedString(buildReport()))
+        Toast.makeText(context, "Report copied (no API key)", Toast.LENGTH_SHORT).show()
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -150,7 +169,7 @@ fun M0FeasibilityLabScreen() {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "LBR · M0 Feasibility Lab",
+                        text = "LBR · M0 v2 Feasibility Lab",
                         color = LbrColors.TextPrimary,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
@@ -161,11 +180,19 @@ fun M0FeasibilityLabScreen() {
                         fontSize = 12.sp
                     )
                 }
-                OutlinedButton(
-                    onClick = { refreshTick++ },
-                    border = BorderStroke(1.dp, LbrColors.Border)
-                ) {
-                    Text("Refresh", fontSize = 12.sp, color = LbrColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { copyReportToClipboard() },
+                        border = BorderStroke(1.dp, LbrColors.Violet)
+                    ) {
+                        Text("Copy Log", fontSize = 12.sp, color = LbrColors.Violet)
+                    }
+                    OutlinedButton(
+                        onClick = { refreshTick++ },
+                        border = BorderStroke(1.dp, LbrColors.Border)
+                    ) {
+                        Text("Refresh", fontSize = 12.sp, color = LbrColors.TextPrimary)
+                    }
                 }
             }
         }
@@ -526,23 +553,45 @@ fun M0FeasibilityLabScreen() {
 
         // Section 4: Delivery & Latency Diagnostics Log
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "DELIVERY & LATENCY LOG (${deliveryLogs.size})",
                     color = LbrColors.TextMuted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (deliveryLogs.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(
-                        onClick = { DeliveryLogStore.clear() },
+                        onClick = { copyReportToClipboard() },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, LbrColors.Violet)
+                    ) {
+                        Text("Copy Log", fontSize = 12.sp, color = LbrColors.Violet)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "LBR M0 Feasibility Report")
+                                putExtra(Intent.EXTRA_TEXT, buildReport())
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share M0 Report"))
+                        },
+                        modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, LbrColors.Border)
                     ) {
-                        Text("Clear", fontSize = 12.sp, color = LbrColors.TextMuted)
+                        Text("Share", fontSize = 12.sp, color = LbrColors.TextPrimary)
+                    }
+                    if (deliveryLogs.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { DeliveryLogStore.clear() },
+                            border = BorderStroke(1.dp, LbrColors.Border)
+                        ) {
+                            Text("Clear", fontSize = 12.sp, color = LbrColors.TextMuted)
+                        }
                     }
                 }
             }
@@ -653,6 +702,11 @@ private fun buildHealthChecks(
     val headset = BluetoothAudioMonitor(context).currentHeadsetStatus()
     val inCall = CallStateGuard(context).isInActiveCall()
     val offline = OfflineModelProbe.inspectSupertonic3(context)
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+    val networkOk = caps != null &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
     return listOf(
         HealthCheckItem(
@@ -748,6 +802,11 @@ private fun buildHealthChecks(
             title = "Offline Voice Status",
             detail = offline.label,
             ok = true
+        ),
+        HealthCheckItem(
+            title = "Network Connectivity",
+            detail = if (networkOk) "Online (validated)" else "Offline / restricted — check 5G, VPN, or Private DNS",
+            ok = networkOk
         )
     )
 }
