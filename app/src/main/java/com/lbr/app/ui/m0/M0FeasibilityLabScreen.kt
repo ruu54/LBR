@@ -261,7 +261,7 @@ fun M0FeasibilityLabScreen() {
                         onClick = {
                             ReminderDeliveryEngine.postActionableReminder(
                                 context = context,
-                                companionName = "Nadia",
+                                companionName = "Yui",
                                 placeName = "Superindo",
                                 message = sampleLine,
                                 silentBecauseVoicePlaying = false,
@@ -856,7 +856,7 @@ private fun registerTestGeofenceHere(context: Context) {
                     label = "Geofence Register",
                     channel = DeliveryChannel.NOTIFICATION,
                     outcome = DeliveryOutcome.DELIVERED,
-                    detail = "Registered 500m test fence at (${"%.4f".format(loc.latitude)}, ${"%.4f".format(loc.longitude)})"
+                    detail = "Registered 500m test fence at current location"
                 )
             }
             .addOnFailureListener { err ->

@@ -36,7 +36,7 @@ LBR is built around **OLED dark-first clarity**, high outdoor readability, one-h
 
 ## 2. First-Run Onboarding Flow (4 Steps)
 
-1. **Step 1 — Companion Identity:** Companion Name (e.g., *Nadia*), Avatar/Accent swatch, User Nickname, Vibe Preset, and starting **Reminder Intensity** (`Balanced` pre-selected).
+1. **Step 1 — Companion Identity:** Companion Name (default **`Yui`**), Profile Picture (Android Photo Picker → EXIF-corrected `512×512` JPEG), Accent swatch, User Nickname, Vibe Preset, and starting **Reminder Intensity** (`Balanced` pre-selected).
 2. **Step 2 — Pin Home & Work Anchors:** Drop Home & Work pins on map (plus optional Home Wi-Fi / vehicle BT for *Leaving Soon*).
 3. **Step 3 — Guided Permissions (Graceful Degradation):**
    - `Location` & `Background Location` (required for background triggers)
@@ -87,8 +87,8 @@ flowchart TD
 
 ```text
 ┌──────────────────────────────────────┐
-│ Good morning, Ruu                 ⚙  │
-│ Nadia is watching 5 places        ●  │  ← Tap opens Reminder Health
+│ (Y) Good morning, Ruu             ⚙  │
+│     Yui is watching 5 places      ●  │  ← Tap opens Reminder Health
 │                                      │
 │  [ Active ]   Recurring    Done      │  ← Single clean filter strip
 │                                      │
@@ -110,7 +110,7 @@ flowchart TD
 └──────────────────────────────────────┘
 ```
 
-- **Top Greeting & Health Dot:** Shows `<Greeting>, <Nickname>` and `<Companion Name> is watching N places ●` (green dot = healthy, amber dot = action needed like battery restriction or revoked background permission). Tapping opens **Reminder Health**.
+- **Top Greeting, Avatar & Health Dot:** Shows circular `CompanionAvatar` (custom photo or initial fallback `"Y"`), `<Greeting>, <Nickname>`, and `<Companion Name> is watching N places ●` (green dot = healthy, amber dot = action needed like battery restriction or revoked background permission). Tapping opens **Reminder Health**.
 - **Single Lifecycle Filter Strip:** `Active` | `Recurring` | `Done` (secondary `#Tag` filter collapses inside a compact filter icon when needed).
 - **Calm Task Card:** Title, Place summary (`Superindo · +2 places`), item count (`4 items remaining`), and trigger type (`On arrival · 500 m` or `On departure · Recurring`).
 - **Moved to Task Detail (Unless Error Needs Attention):** `Cached` audio status per place, `Google Tasks` outbox sync status, per-task `Reminder Intensity` override, `Active Date` / `Due Date` / `Time Window` / `Day Mask`, and past occurrence history.
@@ -127,26 +127,28 @@ Reachable from the Home status dot **and** `Settings → Reminder Health`, answe
   - `✓ Bluetooth audio connected` *(shows active TWS name or "None — speaker muted")*
   - `✓ Offline voice available` *(System TTS / Supertonic 3 status)*
   - `✓ N geofences registered` *(shows any failed registrations from `geofence_registrations`)*
+  - `✓ Network connectivity`
   - `⚠ Battery optimization enabled` *(one-tap button to exempt)*
-- **Action Bar:** `[ Test Reminder ]` · `[ Test Voice ]` · `[ View Delivery History ]`
-- **Delivery History Sub-View:** Shows `reminder_deliveries` timeline with timestamp, task, place, channel (`Notification`, `TWS Voice`, `Overlay`, `Full-Screen`), outcome (`Delivered`, `BT Disconnected — Aborted`, `Call Active — Muted`, `Focus Denied`, `Timeout Fallback`), and latency.
+- **Action Bar:** `[ Test Reminder ]` · `[ Test Voice ]` · `[ Copy Log ]` · `[ Open M0 Lab ]`
+- **Delivery History Sub-View:** Shows `reminder_deliveries` timeline with timestamp, task, place, channel (`Notification`, `TWS Voice`, `Overlay`, `Full-Screen`), outcome (`Delivered`, `BT Disconnected — Aborted`, `Call Active — Muted`, `Focus Denied`, `Timeout Fallback`), and latency. Shareable reports omit raw GPS coordinates and API keys.
 
 ### 4.3 Map & Places Tab
 - Dark-styled Google Map (`#090B10` OLED style) with concentric **Outer Ring (dashed, base `500 m`)** & **Inner Ring (solid, `150 m`)** for Double-Ring errand places, emerald Home/Work anchor pins, and tag filters.
-- Sliding **Place & Ring Editor Sheet:** Name, `#Tags`, Outer/Inner radius sliders (`Inner >= 100 m`, minimum `100 m` gap), speed-aware lead preview, per-place `Mute this location` toggle, and `X / 50 Double-Ring capacity` meter.
+- Sliding **Place & Ring Editor Sheet:** Name, `#Tags`, Outer/Inner radius sliders (`Inner >= 100 m`, minimum `50 m` command gap / `100 m` recommended), speed-aware lead preview, per-place `Mute this location` toggle, and `X / 50 Double-Ring capacity` meter.
 
 ### 4.4 Memory & Routine Tab
 - **Learned Routine Profile:** 2×2 editable cards (`Leave Home`, `Arrive Work`, `Overtime Cue`, `Commute`) + **master toggle to disable routine learning**.
-- **Habit Notes:** Editable/removable pill chips + `+ Add memory note`.
+- **Firebase Memory Hub Roadmap Card:** Displays current `NoOpLocalMemorySync` local-only state and prepares for future shared private Firebase storage across LBR, ChatGPT, and other AIs.
+- **Habit Notes (Sync-Ready):** Editable/removable pill chips with soft-delete tombstones (`deleted_at`, `memory_type`, `source_app`, `sync_dirty`) + `+ Add memory note`.
 - **Recent Spoken Lines & Retention:** Color-coded timeline (`Outer Live AI`, `Inner Escape`, `Exit Warning`, `Care Nudge`) with visible retention policy (*e.g., auto-delete after 30 days*).
 
 ### 4.5 Settings Tab (6 Clean Groups)
 1. **`Reminder Health & Diagnostics`** — Direct shortcut + live status badge.
-2. **`API & Sync`** — Encrypted Gemini API Key, Google Maps/Places Key, Google Tasks OAuth & persistent outbox status.
-3. **`AI, Voice & Companion`** — Companion Name/Avatar/Accent/Nickname, TTS Tier 1/2/3 + Supertonic 3 download manager, Brain & TTS model pickers (labeled as configurable), Vibe & Custom Persona Prompt, Language (`EN / ID / Mixed Auto`), Care Nudge Frequency dial.
-4. **`Trigger Behavior`** — **Reminder Intensity (`Minimal` / `Balanced` [Default] / `Persistent`)**, Speed-Aware Lead toggle, **Leaving Soon early-exit signals** (Home Wi-Fi disconnect, vehicle BT, post-stationary movement).
+2. **`API & Sync`** — Encrypted Gemini API Key, Google Maps/Places Key (Tink AES-256-GCM Keystore), Google Tasks OAuth & persistent outbox status.
+3. **`AI, Voice & Companion`** — **Profile Picture Picker + Remove**, Companion Name (default `Yui`), Accent swatch, Dark/Light theme, Nickname, TTS Tier 1/2/3 + Supertonic 3 download manager, Brain & TTS model pickers, Vibe & Custom Persona Prompt, Language (`EN / ID / Mixed Auto`), Care Nudge Frequency dial.
+4. **`Trigger Behavior`** — **Reminder Intensity (`Minimal` / `Balanced` [Default] / `Persistent`)**, Default Outer/Inner Radius (routed through `AppCommandExecutor` for future Live Voice parity), Speed-Aware Lead toggle, **Leaving Soon early-exit signals**.
 5. **`Delivery & Audio`** — TWS playback queue info, BT device allow-list, Disconnect-Abort protection (always ON for private reminders), Optional Overlay & Full-Screen Intent settings, **Lock-Screen Redaction** toggle, Phone Speaker opt-in.
-6. **`Privacy & Data`** — **Privacy Mode (`Strict Offline` / `AI Minimal` / `Personalized AI`)**, per-category routine sharing toggles, History Retention (`7d / 30d / 90d`), **Export Local JSON**, **Delete All Data**.
+6. **`Privacy & Data`** — **Privacy Mode (`Strict Offline` / `AI Minimal` / `Personalized AI`)**, per-category routine sharing toggles, History Retention (`7d / 30d / 90d`), **Export Local JSON**, **Re-run Onboarding**, **Delete All Data** (confirmation dialog).
 
 ---
 

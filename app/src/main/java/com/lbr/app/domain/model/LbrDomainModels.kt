@@ -13,6 +13,20 @@ enum class PrivacyMode {
     PERSONALIZED_AI
 }
 
+enum class TtsTier {
+    SYSTEM,
+    OFFLINE_SUPERTONIC,
+    GEMINI_AI
+}
+
+enum class MemoryType {
+    FACT,
+    PREFERENCE,
+    ROUTINE,
+    EPISODE,
+    PERSONA
+}
+
 enum class DeliveryChannel {
     NOTIFICATION,
     VOICE_TWS,
@@ -68,10 +82,59 @@ data class DeliveryRecord(
 )
 
 data class CompanionIdentity(
-    val companionName: String = "Nadia",
-    val userNickname: String = "Ruu",
+    val companionName: String = DEFAULT_COMPANION_NAME,
+    val companionAvatarPath: String? = null,
+    val companionAvatarUpdatedAt: Long = 0L,
+    val accentHex: Long = DEFAULT_ACCENT_HEX,
+    val userNickname: String = DEFAULT_USER_NICKNAME,
     val vibe: String = "Casual sister-like",
+    val customPersonaPrompt: String = "",
     val languageMode: String = "Mixed Indonesian-English"
+) {
+    companion object {
+        const val DEFAULT_COMPANION_NAME = "Yui"
+        const val DEFAULT_USER_NICKNAME = "Ruu"
+        const val DEFAULT_ACCENT_HEX = 0xFF8B5CF6L
+    }
+}
+
+data class CompanionSettings(
+    val onboardingCompleted: Boolean = false,
+    val identity: CompanionIdentity = CompanionIdentity(),
+    val useDarkTheme: Boolean = true,
+    // AI & Voice
+    val ttsTier: TtsTier = TtsTier.SYSTEM,
+    val brainModel: String = "gemini-3.5-flash-lite",
+    val ttsModel: String = "gemini-3.8-flash-lite-tts",
+    val liveModel: String = "gemini-live-1",
+    val ttsVoiceName: String = "Kore",
+    val liveVoiceName: String = "Fola",
+    val careNudgeFrequency: String = "Gentle",
+    // Trigger behavior
+    val defaultOuterRadiusMeters: Int = 500,
+    val defaultInnerRadiusMeters: Int = 150,
+    val reminderIntensity: ReminderIntensity = ReminderIntensity.BALANCED,
+    val doubleRingEnabled: Boolean = true,
+    val speedAwareLeadEnabled: Boolean = true,
+    val exitWarningEnabled: Boolean = true,
+    val leavingSoonEnabled: Boolean = false,
+    val adaptiveTrackingEnabled: Boolean = true,
+    // Delivery & Audio
+    val twsOnlyVoice: Boolean = true,
+    val audioDuckingEnabled: Boolean = true,
+    val lockscreenRedaction: Boolean = true,
+    val speakerFallbackOptIn: Boolean = false,
+    val overlayEnabled: Boolean = false,
+    val fullScreenPopupEnabled: Boolean = false,
+    // Privacy & Sync
+    val privacyMode: PrivacyMode = PrivacyMode.STRICT_OFFLINE,
+    val routineLearningEnabled: Boolean = true,
+    val shareRoutineWithAi: Boolean = true,
+    val shareHabitsWithAi: Boolean = true,
+    val shareSpokenHistoryWithAi: Boolean = true,
+    val historyRetentionDays: Int = 30,
+    val googleTasksSyncEnabled: Boolean = false,
+    val cloudMemorySyncEnabled: Boolean = false
 )
 
 data class PromptInput(

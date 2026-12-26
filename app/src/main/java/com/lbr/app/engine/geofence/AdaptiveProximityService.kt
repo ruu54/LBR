@@ -273,7 +273,7 @@ class AdaptiveProximityService : Service() {
                 ReminderDeliveryEngine.postActionableReminder(
                     context = appCtx,
                     notificationId = 1003,
-                    companionName = "Nadia",
+                    companionName = "Yui",
                     placeName = "Test Pin (${eval.distanceMeters.roundToInt()} m)",
                     message = "Entered ${eval.band} at ${"%.0f".format(speedKmh)} km/h (fixAge=${decision.fixAgeSec}s)"
                 )

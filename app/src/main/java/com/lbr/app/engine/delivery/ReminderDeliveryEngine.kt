@@ -9,7 +9,10 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import androidx.core.graphics.drawable.IconCompat
 import com.lbr.app.MainActivity
+import com.lbr.app.data.local.media.AvatarImageStorage
+import com.lbr.app.domain.model.CompanionIdentity
 import com.lbr.app.domain.model.DeliveryChannel
 import com.lbr.app.domain.model.DeliveryOutcome
 
@@ -83,11 +86,12 @@ object ReminderDeliveryEngine {
     fun postActionableReminder(
         context: Context,
         notificationId: Int = 1001,
-        companionName: String = "Nadia",
+        companionName: String = CompanionIdentity.DEFAULT_COMPANION_NAME,
         placeName: String = "Superindo",
         message: String = "Sabun mandi & sikat gigi baru",
         silentBecauseVoicePlaying: Boolean = false,
-        redactOnLockScreen: Boolean = true
+        redactOnLockScreen: Boolean = true,
+        avatarPath: String? = null
     ) {
         ensureChannels(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -101,9 +105,13 @@ object ReminderDeliveryEngine {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val person = Person.Builder()
+        val avatarBitmap = AvatarImageStorage.loadAvatarBitmap(avatarPath)
+        val personBuilder = Person.Builder()
             .setName(companionName)
-            .build()
+        if (avatarBitmap != null) {
+            personBuilder.setIcon(IconCompat.createWithAdaptiveBitmap(avatarBitmap))
+        }
+        val person = personBuilder.build()
 
         val messagingStyle = NotificationCompat.MessagingStyle(person)
             .setConversationTitle("$companionName · near $placeName")

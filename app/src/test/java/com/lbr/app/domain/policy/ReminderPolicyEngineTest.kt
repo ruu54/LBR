@@ -17,7 +17,7 @@ import org.junit.Test
 class ReminderPolicyEngineTest {
 
     private val baseInput = PromptInput(
-        identity = CompanionIdentity(companionName = "Nadia", userNickname = "Ruu"),
+        identity = CompanionIdentity(companionName = "Yui", userNickname = "Ruu"),
         placeName = "Superindo",
         triggerType = TriggerType.ENTER,
         taskTitle = "Beli keperluan mandi",

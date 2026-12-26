@@ -352,7 +352,7 @@ class ReminderPlaybackService : Service() {
     private fun buildOngoingNotification(text: String): Notification {
         return NotificationCompat.Builder(this, ReminderDeliveryEngine.CHANNEL_SERVICES)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("Nadia · Voice Reminder")
+            .setContentTitle("Yui · Voice Reminder")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)

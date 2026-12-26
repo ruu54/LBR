@@ -48,18 +48,22 @@ flowchart TD
 ```text
 com.lbr.app/
 ├── data/
-│   ├── local/db/                      # 17 Room entities, DAOs, converters, migrations
-│   ├── local/prefs/                   # CompanionSettingsDataStore (Intensity, PrivacyMode, Retention)
-│   ├── local/security/                # SecureKeyStore (Tink AES-256-GCM + Android Keystore)
+│   ├── local/db/                      # 17 Room entities (sync-ready memory tables), DAOs, LbrDatabase
+│   ├── local/media/                   # AvatarImageStorage (Photo Picker -> EXIF 512x512 JPEG)
+│   ├── local/prefs/                   # SettingsStore & CompanionSettingsRepository (DataStore)
+│   ├── local/security/                # SecretStorage & TinkSecureKeyStore (AES-256-GCM + Keystore)
 │   └── remote/                        # Provider-specific adapters (Gemini REST/SSE/WS, Places, Tasks)
+├── di/                                # Hilt AppModule (DatabaseModule + BindingsModule)
 ├── domain/
-│   ├── model/                         # Domain enums & data models (ProximityBand, DeliveryOutcome, etc.)
+│   ├── command/AppCommandExecutor.kt  # Typed settings/command layer shared by UI & future Gemini Live
+│   ├── model/                         # Domain enums & data models (CompanionIdentity default "Yui", etc.)
 │   ├── policy/ReminderPolicyEngine.kt # Privacy payload filtering, Intensity gating, Cache key resolver
+│   ├── sync/MemorySyncAdapter.kt      # Plug-in boundary (NoOpLocalMemorySync -> future Firebase Hub)
 │   └── usecase/                       # CompleteOrCarryOver, BundleTriggers, RebalanceGeofences
 ├── engine/
 │   ├── geofence/
 │   │   ├── AdaptiveProximityEngine.kt # Haversine, speed-aware lead radius, 5-band tiering
-│   │   ├── AdaptiveProximityService.kt# FGS (location) scaling FusedLocation intervals by distance
+│   │   ├── AdaptiveProximityService.kt# FGS (location) + PendingIntent ProximityLocationReceiver
 │   │   ├── LeavingSoonDetector.kt     # Optional Home Wi-Fi drop, vehicle BT, post-still movement
 │   │   ├── GeofenceRegistryManager.kt # Passive GeofencingClient fallback + registration persistence
 │   │   └── BootRestoreReceiver.kt     # Restores geofences & active visits after reboot/update
@@ -69,12 +73,12 @@ com.lbr.app/
 │   │   ├── PcmStreamPlayer.kt         # AudioTrack MODE_STREAM (24 kHz PCM) & WAV with instant abort
 │   │   └── ReminderPlaybackService.kt # FGS (mediaPlayback) owning serial queue, focus & BT abort
 │   ├── delivery/
-│   │   ├── ReminderDeliveryEngine.kt  # Android 14+ notification-first delivery hierarchy + redaction
+│   │   ├── ReminderDeliveryEngine.kt  # Android 14+ notification-first hierarchy + avatar + redaction
 │   │   └── NotificationActionReceiver.kt # Done, Next Visit, Skip Today, Snooze, Replay
 │   ├── tts/                           # TtsAudioProvider adapters (System, Sherpa-ONNX, Gemini)
 │   └── memory/                        # RoutineLearningEngine, CareNudgeScheduler, RetentionPurge
 ├── workers/                           # EscapePlanCache, SyncOutbox, RoutineAnalysis, Rebalance, Purge
-└── ui/                                # Theme, Calm Home, Reminder Health, Map, Memory, Settings, Sheets
+└── ui/                                # Theme, CompanionAvatar, Onboarding, Calm Home, Health, Map, Memory, Settings, M0 Lab
 ```
 
 ---
@@ -211,9 +215,13 @@ erDiagram
 | 12 | **`task_occurrences`** | `id PK`, `task_id FK`, `place_id FK`, `outcome` (`COMPLETED\|CARRIED_OVER\|SKIPPED_TODAY\|EXPIRED`), `checked_items_json`, `unchecked_items_json`, `completed_at` *(preserves recurring history!)* |
 | 13 | **`sync_outbox`** | `id PK`, `entity_type` (`TASK\|OCCURRENCE`), `entity_id`, `op_type` (`CREATE\|UPDATE\|COMPLETE`), `payload_json`, `status` (`PENDING\|IN_FLIGHT\|DONE\|FAILED`), `retry_count`, `next_retry_at`, `last_error`, `created_at` *(reliable offline Google Tasks queue!)* |
 | 14 | **`geofence_registrations`** | `fence_id PK`, `place_id FK`, `ring_type` (`OUTER\|INNER\|SINGLE\|ANCHOR`), `radius_m`, `reg_status` (`REGISTERED\|PENDING\|FAILED`), `error_message`, `registered_at` *(powers Reminder Health geofence count!)* |
-| 15 | `trigger_memory_logs` | `id PK`, `task_id FK set null`, `place_id FK set null`, `event_type`, `spoken_text`, `style_used`, `triggered_at` |
-| 16 | `routine_events` | `id PK`, `anchor_type` (`HOME\|WORK`), `transition` (`ENTER\|EXIT`), `day_of_week`, `minute_of_day`, `recorded_at` |
-| 17 | `habit_notes` | `id PK`, `content`, `source` (`LEARNED\|USER`), `created_at` |
+| 15 | `trigger_memory_logs` | `id PK`, `task_id FK set null`, `place_id FK set null`, `event_type`, `spoken_text`, `style_used`, `triggered_at`, **`source_app`**, **`updated_at`**, **`deleted_at`**, **`sync_dirty`** *(sync-ready)* |
+| 16 | `routine_events` | `id PK`, `anchor_type` (`HOME\|WORK`), `transition` (`ENTER\|EXIT`), `day_of_week`, `minute_of_day`, `recorded_at`, **`source_app`**, **`updated_at`**, **`deleted_at`**, **`sync_dirty`** *(sync-ready)* |
+| 17 | `habit_notes` | `id PK`, `content`, `source` (`LEARNED\|USER`), **`memory_type`** (`FACT\|PREFERENCE\|ROUTINE\|HABIT`), **`source_app`**, `created_at`, **`updated_at`**, **`deleted_at`**, **`sync_dirty`** *(sync-ready for Firebase Memory Hub)* |
+
+**Future Unified Personal Firebase Memory Hub Boundary:**
+- `MemorySyncAdapter` (`isConfigured`, `providerName`, `suspend fun syncNow(): Result<Int>`) decouples local Room storage from future cross-AI cloud sync (LBR, ChatGPT Custom GPT Actions/MCP, other AI clients).
+- M1 binds **`NoOpLocalMemorySync`** so LBR stays 100% offline-first until the user opts in and configures a private Firebase project.
 
 ---
 
@@ -227,6 +235,7 @@ erDiagram
   - `effectiveOuter..1,000 m` (moving) → `HIGH_ACCURACY_NEAR` (`10–15 s` high-accuracy updates)
   - `<= effectiveOuter` → `OUTER_RING`
   - `<= inner` → `INNER_RING`
+- **Screen-Off Delivery:** Uses `PendingIntent`-based `ProximityLocationReceiver` (`FLAG_MUTABLE`, `setMaxUpdateDelayMillis(0L)`, `setWaitForAccurateLocation(false)`, `Granularity.GRANULARITY_FINE`) so Android 16 Doze does not batch fixes. Verified on `INFINIX Infinix X6873` (`fixAge=0s`, `batch=1`).
 - **`AND`-Gate:** `shouldRunAdaptiveTracking = !insideAnchor && isMoving && hasActiveTasksToday && nearestDistanceMeters <= 3_000`.
 - **Passive Fallback:** Always registers up to 100 geofences in `geofence_registrations`, recording errors visibly in Reminder Health.
 
@@ -256,34 +265,45 @@ stateDiagram-v2
 Solves Android 15 background audio focus restrictions and private-reminder speaker leakage:
 
 - **Foreground Service Type:** `foregroundServiceType="mediaPlayback"` with low-noise ongoing notification shown only during active speech playback (stops self cleanly when queue empties).
-- **Global Serial Voice Queue:** Coroutine `Channel<SpeechJob>` prevents overlapping reminders even if two geofences fire simultaneously.
+- **Global Serial Voice Queue:** Coroutine `Channel<SpeechJob>` + `AtomicInteger` pending counter prevents overlapping reminders even if two geofences fire simultaneously.
 - **Audio Focus Handling:** Requests `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` with `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` + `CONTENT_TYPE_SPEECH`, `setWillPauseWhenDucked(false)`. If focus is denied → logs `FOCUS_DENIED` to `reminder_deliveries` and ensures actionable notification is visible.
 - **Bluetooth Disconnect Abort (Zero Speaker Leak):** Registers both `AudioManager.ACTION_AUDIO_BECOMING_NOISY` AND `AudioDeviceCallback.onAudioDevicesRemoved()`. If TWS earbuds disconnect mid-sentence during a private reminder, `PcmStreamPlayer.abort()` / `TextToSpeech.stop()` fires **immediately** and logs `BT_DISCONNECTED_MID_PLAY` instead of spilling onto the phone speaker.
 - **Active Call Guard:** Checks `AudioManager.mode` (`MODE_IN_CALL`, `MODE_IN_COMMUNICATION`, `MODE_RINGTONE`) before starting and on focus loss; cancels voice cleanly and logs `SUPPRESSED_CALL`.
 
 ---
 
-## 6. Provider-Agnostic AI / TTS Interfaces & Privacy Enforcement
+## 6. Provider-Agnostic AI / TTS Interfaces, Verified Contracts & `AppCommandExecutor`
 
-To avoid coupling LBR to unverified external API assumptions, domain logic talks strictly to three interfaces:
+To avoid coupling LBR to external API churn, domain logic talks strictly to three interfaces:
 - `AiBrainProvider`: `generateReminderScript(payload: PromptPayload, config: ProviderConfig): Result<BrainScript>`
 - `TtsAudioProvider`: `synthesizeToWav(...)`, `streamPcm(...)`, `isAvailableOffline()`
 - `LiveVoiceProvider`: `probeHandshake(...)`, `openSession(...)`
 
-Proposed candidate defaults (`gemini-3.5-flash-lite`, `gemini-helium`, `gemini-3.8-flash-lite-tts`, `gemini-3.8-flash-tts`, `gemini-live-1`, `Supertonic 3 INT8` via Sherpa-ONNX `v1.13.8+`) live strictly in adapter configuration and are verified via **M0 feasibility tests** (Indonesian + mixed ID/EN pronunciation, streaming TTFA, WAV caching, offline init latency/RAM, and Live WS function calling) before building production flows.
+**Live-Verified Gemini `v1beta` Contracts (M0 Real Device — `INFINIX Infinix X6873 · Android 16`):**
+- **Brain LLM (`gemini-3.5-flash-lite`):** REST `POST /v1beta/interactions` — **`897 ms`** (natural mixed ID-EN output)
+- **Streaming TTS (`gemini-3.8-flash-lite-tts`):** REST SSE `audio/l16` — **TTFA `657 ms`** (`67` chunks, `256800` bytes, `5737 ms` total)
+- **Escape Plan WAV (`gemini-3.8-flash-lite-tts`):** REST unary `audio/wav` — **`3112 ms`** (`237680` bytes saved; cached playback `4936 ms` via `MOMENTUM TW 4`)
+- **Live Voice (`gemini-live-1`, voice `Fola`):** Raw `BidiGenerateContent` `v1beta` WS (`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, `x-goog-api-key` header, `models/` prefix, UPPERCASE `"MINIMAL"` `thinkingLevel`, binary `ByteString` JSON frames) — `setupComplete` in **`1091 ms`** (cold) / **`642 ms`** (warm)
+- **Offline Candidate (M4):** `Supertonic 3 INT8` via Sherpa-ONNX `v1.13.8+` (benchmark pending M4).
+
+**Shared Command Layer (`AppCommandExecutor` — M1):**
+- Sealed `AppCommand` operations: `SetRadius` (clamps `outer 150..2000 m`, `inner 100..500 m`, enforces `>= 50 m` ring gap), `SetCompanionIdentity`, `SetFeatureToggle` (13 allowlisted keys), `SetReminderIntensity`, `SetPrivacyMode`, `SetTtsTier`, `GetSettingsSnapshot`.
+- Confirmation gating required when disabling `adaptive_tracking` / `routine_learning` or switching to `STRICT_OFFLINE`.
+- **Zero API-key access** — secrets stay isolated inside `TinkSecureKeyStore` (AES-256-GCM + Android Keystore).
 
 **Privacy Enforcement (`ReminderPolicyEngine.buildPromptPayload`):**
 - `STRICT_OFFLINE`: Returns `null` (external AI adapters never called).
 - `AI_MINIMAL`: Strips routine context, habit notes, pass/carry-over counts, and recent spoken lines.
 - `PERSONALIZED_AI`: Includes only user-approved routine/memory categories.
 - Lock-screen notifications apply `NotificationCompat.VISIBILITY_PRIVATE` with redacted public text when enabled.
+- Diagnostic logs omit exact GPS coordinates (`Geofence Register` logs `"at current location"`) and API keys.
 - Daily `RetentionPurgeWorker` auto-deletes expired `trigger_memory_logs` and `reminder_deliveries`.
 
 ---
 
 ## 7. Delivery Hierarchy (Android 14+ Compliant)
 
-1. `NotificationCompat.MessagingStyle` (`Person` = `<Companion Name>`, actionable buttons: `Done`, `Next Visit`, `Skip Today`, `Snooze +15m`) — **always posted**.
+1. `NotificationCompat.MessagingStyle` (`Person` = `<Companion Name>` [default `Yui`] + optional `IconCompat.createWithAdaptiveBitmap` from `companion_avatar.jpg`, actionable buttons: `Done`, `Next Visit`, `Skip Today`, `Snooze +15m`) — **always posted**.
 2. `ReminderPlaybackService` — speaks over connected TWS/BT audio (or speaker opt-in), silent notification channel while speaking.
 3. `TaskOverlayService` — only when `Settings.canDrawOverlays(context)` is true and device is unlocked.
 4. `TaskPopupActivity` (`FullScreenIntent`) — only when `NotificationManager.canUseFullScreenIntent()` is true on API 34+ and screen is locked.
@@ -295,11 +315,11 @@ Proposed candidate defaults (`gemini-3.5-flash-lite`, `gemini-helium`, `gemini-3
 
 | Phase | Deliverable | Priority | Status |
 | :--- | :--- | :--- | :--- |
-| **M0** | **Feasibility Test Harness & Reminder Health Lab:** Adaptive proximity engine, `ReminderPlaybackService` (BT abort + focus + queue), Android 14+ notification baseline, provider-agnostic Gemini v1beta REST/SSE/WS test client, unit tests & debug APK | **Critical** | **Building Now** |
-| **M1** | Android foundation, 17-table Room DB + migrations, DataStore, Tink Keystore, settings & permissions onboarding | Critical | Pending |
+| **M0** | **Feasibility Test Harness & Reminder Health Lab:** `PendingIntent` adaptive proximity (`fixAge=0s`), `ReminderPlaybackService` (BT abort + ducking OK), Android 14+ notification baseline, Gemini `v1beta` REST/SSE/WS verified live (`897ms` LLM / `657ms` TTFA / `642ms` WS), R8 share APK | **Critical** | **Verified Complete** |
+| **M1** | Android foundation, `Yui` default + `AvatarImageStorage` (Photo Picker 512×512 JPEG), 17-table sync-ready Room DB + `MemorySyncAdapter`, DataStore, Tink Keystore, `AppCommandExecutor`, 4-step Onboarding, Calm Home 4-tab UI, Settings & Health | Critical | **Implemented** |
 | **M2** | Manual tasks, places, `#Tags`, checklist & per-place smart carry-over | Critical | Pending |
 | **M3** | Production adaptive geofencing, persisted `reminder_visits`, Reminder Health & `reminder_deliveries` | Critical | Pending |
 | **M4** | Production `ReminderPlaybackService`, System TTS & offline neural voice integration (benchmarked) | High | Pending |
-| **M5** | Verified AI companion provider, `(task, place, trigger)` Escape Plan WAV cache & live voice creator | High | Pending |
-| **M6** | Routine learning, proactive care nudges & persistent `sync_outbox` Google Tasks integration | Medium | Pending |
+| **M5** | Verified AI companion provider, `(task, place, trigger)` Escape Plan WAV cache & Live voice creator + `AppCommandExecutor` WS function calling | High | Pending |
+| **M6** | Routine learning, proactive care nudges, persistent `sync_outbox` Google Tasks & optional Firebase Memory Hub adapter | Medium | Pending |
 | **M7** | Battery profiling, OEM background tests, field QA & release preparation | Critical | Pending |

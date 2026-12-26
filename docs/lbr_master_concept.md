@@ -24,8 +24,8 @@
 
 Instead of feeling like a cold utility app, LBR lets users personalize *who* is reminding them.
 
-- **Custom Companion Name** (e.g., *Nadia*, *Sora*, *Kak Maya*) — replaces `"LBR"` on reminder surfaces
-- **Optional Avatar & Accent Color**
+- **Custom Companion Name** (default **`Yui`**, customizable to *Sora*, *Kak Maya*, etc.) — replaces `"LBR"` on reminder surfaces
+- **Custom Profile Picture (Avatar) & Accent Color** — Android Photo Picker → EXIF-corrected `512×512` JPEG in `filesDir/avatars/companion_avatar.jpg`, rendered in circular UI avatars and `MessagingStyle` notification `Person` icons (`IconCompat.createWithAdaptiveBitmap`)
 - **User Nickname** (how the companion addresses you — never `"Hey user"`)
 - **Persona & Vibe Controls:**
   - Built-in presets (e.g., *Casual Sister-Like*, *Best Friend*, *Playful Nag*, *Polite Assistant*)
@@ -137,11 +137,12 @@ Android 14 restricts default full-screen intents to calling/alarm apps, and Andr
 
 ---
 
-## 6. Hands-Free Voice Creation (`gemini-live-1` Candidate)
+## 6. Hands-Free Voice Creation & Settings Control (`gemini-live-1` Verified WS)
 
 - Optional conversational task creation over WebSocket using the shared Gemini API key (`Strict Offline` disables it cleanly).
-- Shares the unified Companion Name, Nickname, Persona, and allowed Memory context.
+- Shares the unified Companion Name (`Yui` default), Nickname, Persona, and allowed Memory context.
 - Function calls (`search_saved_places`, `search_nearby_places_once`, `draft_reminder`, `update_draft_reminder`, `confirm_save`) build an editable draft card + mini-map preview.
+- **In-App Settings Control (`AppCommandExecutor`):** Typed command layer shared by the Settings UI (M1) and Gemini Live function calling (M5) so users can ask `Yui` to change radius in meters, companion name/vibe/language, reminder intensity, voice tier, or allowlisted feature toggles — with **bounds clamping**, **confirmation gating** on high-impact disables (`adaptive_tracking`, `routine_learning`, switching to `STRICT_OFFLINE`), and **zero API-key access**.
 - **One-Time Smart Area Discovery:** Queries Google Places **once** at creation time (zero ongoing background Places API billing) with **manual map override** to drag/swap pins before saving.
 
 ---
@@ -157,7 +158,7 @@ Android 14 restricts default full-screen intents to calling/alarm apps, and Andr
 
 ---
 
-## 8. Privacy Modes & Data Governance
+## 8. Privacy Modes, Data Governance & Future Unified Memory Hub
 
 **Local storage** and **external AI processing** are explicitly separated so users always know what leaves the device.
 
@@ -174,21 +175,36 @@ Android 14 restricts default full-screen intents to calling/alarm apps, and Andr
 - Configurable **history retention & automatic purge** of old spoken logs and delivery events
 - Full **local JSON export** and one-tap **delete all data**
 
+**Future Unified Personal Firebase Memory Hub (Sync-Ready in M1):**
+- Optional user-owned private Firebase backend planned later so separate AIs (LBR, ChatGPT Custom GPT Actions/MCP, and other assistants) can share **one single memory store** while LBR stays 100% offline-first by default.
+- Memory tables (`trigger_memory_logs`, `routine_events`, `habit_notes`) already carry sync-ready columns (`memory_type`, `source_app`, `updated_at`, `deleted_at` soft-delete tombstone, `sync_dirty`) behind the `MemorySyncAdapter` boundary (`NoOpLocalMemorySync` default in M1).
+
 ---
 
-## 9. Development Roadmap (M0–M7)
+## 9. Verified M0 Scorecard & Development Roadmap (M0–M7)
+
+> [!TIP]
+> **M0 Real-Device Verified (`INFINIX Infinix X6873 · Android 16 / SDK 36` + `MOMENTUM TW 4`):**  
+> - Reminder Health: **10/10 `OK`** (incl. FSI, Overlay, Unrestricted Battery, BT Audio, Network)  
+> - Screen-off Adaptive Proximity (`PendingIntent`): **`fixAge=0s`, `batch=1`** across all ticks (`0 m` → `561 m`, up to `30.4 km/h`)  
+> - Passive Geofence + Ring Crossing: `INNER_RING → OUTER_RING` (`183 m`, `30.4 km/h`) spoke via `MOMENTUM TW 4` (`7557 ms`); `OUTER_RING → HIGH_ACCURACY_NEAR` (`529 m`) fired exact same second as passive `Geofence EXIT` (`12:25:37`)  
+> - Brain LLM (`gemini-3.5-flash-lite`): **`897 ms`** (natural mixed ID-EN line)  
+> - Streaming TTS (`gemini-3.8-flash-lite-tts`): **TTFA `657 ms`** (`67` chunks, `256800` bytes PCM, `5737 ms` total)  
+> - Escape WAV: `237680` bytes in **`3112 ms`**, cached playback via `MOMENTUM TW 4` (`4936 ms`)  
+> - Live WS (`gemini-live-1`, `BidiGenerateContent` `v1beta`): `setupComplete` in **`1091 ms`** (cold) / **`642 ms`** (warm)  
+> - Music ducking confirmed OK on real hardware.
 
 > [!IMPORTANT]
 > **Minimum First Usable Version (Core MVP — M0 to M4):**  
 > 1) Create a reminder manually · 2) Link it to multiple places · 3) Trigger on arrival/departure · 4) Speak through Bluetooth earbuds safely · 5) Display an actionable notification · 6) Carry unfinished items forward · 7) Continue working offline and after reboot.
 
-| Milestone | Deliverable | Priority |
-| :--- | :--- | :--- |
-| **M0** | Physical-device geofence, adaptive proximity, background audio, notification & AI feasibility harness + unit tests *(Current)* | Critical |
-| **M1** | Android foundation, 17-table Room DB, DataStore, Tink Keystore, settings & permissions onboarding | Critical |
-| **M2** | Manual tasks, places, `#Tags`, checklist & per-place smart carry-over | Critical |
-| **M3** | Reliable adaptive geofencing, persisted visit tracking, Reminder Health & delivery history | Critical |
-| **M4** | `ReminderPlaybackService` BT playback, disconnect abort, System TTS & offline neural voices | High |
-| **M5** | Gemini companion abstraction, multi-place cached Escape Plan WAV & conversational creation | High |
-| **M6** | Routine learning, proactive care nudges & persistent `sync_outbox` Google Tasks integration | Medium |
-| **M7** | Battery profiling, OEM killer testing, field QA & release preparation | Critical |
+| Milestone | Deliverable | Priority | Status |
+| :--- | :--- | :--- | :--- |
+| **M0** | Physical-device geofence, adaptive proximity, background audio, notification & AI feasibility harness + unit tests | Critical | **Verified Complete** |
+| **M1** | Android foundation, `Yui` default + Photo Picker avatar, 17-table sync-ready Room DB, DataStore, Tink Keystore, `AppCommandExecutor`, 4-step onboarding & Calm Home shell | Critical | **Implemented** |
+| **M2** | Manual tasks, places, `#Tags`, checklist & per-place smart carry-over | Critical | Pending |
+| **M3** | Reliable adaptive geofencing, persisted visit tracking, Reminder Health & delivery history | Critical | Pending |
+| **M4** | `ReminderPlaybackService` BT playback, disconnect abort, System TTS & offline neural voices | High | Pending |
+| **M5** | Gemini companion abstraction, multi-place cached Escape Plan WAV & Live voice creation + `AppCommandExecutor` WS tools | High | Pending |
+| **M6** | Routine learning, proactive care nudges, persistent `sync_outbox` Google Tasks & optional Firebase Memory Hub adapter | Medium | Pending |
+| **M7** | Battery profiling, OEM killer testing, field QA & release preparation | Critical | Pending |

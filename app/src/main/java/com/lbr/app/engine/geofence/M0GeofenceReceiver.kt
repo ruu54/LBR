@@ -42,7 +42,7 @@ class M0GeofenceReceiver : BroadcastReceiver() {
         ReminderDeliveryEngine.postActionableReminder(
             context = context,
             notificationId = 1002,
-            companionName = "Nadia",
+            companionName = "Yui",
             placeName = ids.ifBlank { "Test Pin" },
             message = "Passive geofence $transition triggered!"
         )
