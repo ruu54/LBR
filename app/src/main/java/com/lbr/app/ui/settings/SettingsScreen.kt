@@ -130,7 +130,7 @@ fun SettingsScreen(
 
         item {
             Text("Settings", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("LBR v1.0.0 · Full App", color = palette.textMuted, fontSize = 12.sp)
+            Text("LBR v1.0.1 · Full App", color = palette.textMuted, fontSize = 12.sp)
         }
 
         // Group 1: Reminder Health & Diagnostics
