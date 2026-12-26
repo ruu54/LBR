@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.lbr.app.engine.delivery.ReminderDeliveryEngine
+import com.lbr.app.engine.diagnostics.AppDebugLogStore
 import dagger.hilt.android.HiltAndroidApp
 import org.osmdroid.config.Configuration as OsmConfiguration
 import java.io.File
@@ -22,9 +23,11 @@ class LbrApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        AppDebugLogStore.init(this)
+        AppDebugLogStore.i("App", "LbrApplication started")
         ReminderDeliveryEngine.ensureChannels(this)
         val osmConfig = OsmConfiguration.getInstance()
-        osmConfig.userAgentValue = "$packageName/1.0.0"
+        osmConfig.userAgentValue = "$packageName/1.0.2"
         val basePath = File(cacheDir, "osmdroid").apply { mkdirs() }
         val tileCache = File(basePath, "tiles").apply { mkdirs() }
         osmConfig.osmdroidBasePath = basePath

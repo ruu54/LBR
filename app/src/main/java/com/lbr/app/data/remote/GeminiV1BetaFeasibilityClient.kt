@@ -1,6 +1,7 @@
 package com.lbr.app.data.remote
 
 import com.lbr.app.domain.model.PromptPayload
+import com.lbr.app.engine.diagnostics.AppDebugLogStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -95,6 +96,8 @@ class GeminiV1BetaFeasibilityClient(
                     latencyMs = System.currentTimeMillis() - start
                 )
             }
+        }.onFailure { err ->
+            AppDebugLogStore.w("GeminiApi", "Brain failed: ${sanitizeError(err.message, config.apiKey)}", err)
         }
     }
 
@@ -125,6 +128,8 @@ class GeminiV1BetaFeasibilityClient(
                     latencyMs = System.currentTimeMillis() - start
                 )
             }
+        }.onFailure { err ->
+            AppDebugLogStore.w("GeminiApi", "TTS WAV failed: ${sanitizeError(err.message, config.apiKey)}", err)
         }
     }
 
@@ -175,6 +180,8 @@ class GeminiV1BetaFeasibilityClient(
                     totalLatencyMs = System.currentTimeMillis() - start
                 )
             }
+        }.onFailure { err ->
+            AppDebugLogStore.w("GeminiApi", "TTS stream failed: ${sanitizeError(err.message, config.apiKey)}", err)
         }
     }
 
@@ -317,6 +324,8 @@ class GeminiV1BetaFeasibilityClient(
                 throw IOException("Live WS handshake timed out after ${config.timeoutMs + 2_000L} ms")
             }
             result
+        }.onFailure { err ->
+            AppDebugLogStore.w("GeminiApi", "Live WS probe failed: ${sanitizeError(err.message, config.apiKey)}", err)
         }
     }
 

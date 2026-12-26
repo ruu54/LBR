@@ -3,6 +3,7 @@ package com.lbr.app.engine.delivery
 import com.lbr.app.domain.model.DeliveryChannel
 import com.lbr.app.domain.model.DeliveryOutcome
 import com.lbr.app.domain.model.DeliveryRecord
+import com.lbr.app.engine.diagnostics.AppDebugLogStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +41,9 @@ object DeliveryLogStore {
             latencyMs = latencyMs
         )
         _records.update { listOf(entry) + it.take(MAX_ENTRIES - 1) }
+        if (outcome != DeliveryOutcome.DELIVERED) {
+            AppDebugLogStore.w("Delivery", "$label | ${channel.name} | ${outcome.name} | $detail")
+        }
     }
 
     fun updateProximityStatus(status: String) {

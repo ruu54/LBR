@@ -12,12 +12,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -377,8 +381,36 @@ fun MapPlacesScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            IconButton(onClick = { pinLat = null; pinLng = null; editingPlaceId = null }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Close", tint = palette.textMuted)
+                            val existingId = editingPlaceId
+                            if (existingId != null) {
+                                Button(
+                                    onClick = {
+                                        val deletedName = pinName.trim().ifBlank { "pin" }
+                                        onDeletePlace(existingId)
+                                        pinLat = null
+                                        pinLng = null
+                                        editingPlaceId = null
+                                        status = "Deleted '$deletedName'"
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFDC2626),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = "Delete Pin",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Delete Pin", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else {
+                                IconButton(onClick = { pinLat = null; pinLng = null; editingPlaceId = null }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = palette.textMuted)
+                                }
                             }
                         }
 
@@ -446,35 +478,51 @@ fun MapPlacesScreen(
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                val id = editingPlaceId ?: when {
-                                    pinIsHome -> "anchor_home"
-                                    pinIsWork -> "anchor_work"
-                                    else -> UUID.randomUUID().toString()
-                                }
-                                val entity = PlaceEntity(
-                                    id = id,
-                                    name = pinName.trim().ifBlank { "Saved Place" },
-                                    lat = pinLat!!,
-                                    lng = pinLng!!,
-                                    address = pinAddress,
-                                    isHomeAnchor = pinIsHome,
-                                    isWorkAnchor = pinIsWork,
-                                    outerRadiusM = pinOuter,
-                                    innerRadiusM = pinInner,
-                                    isMuted = pinIsMuted
-                                )
-                                onSavePlaceWithTags(entity, pinTagIds.toList())
-                                status = "Saved '${entity.name}'"
-                                pinLat = null
-                                pinLng = null
-                                editingPlaceId = null
-                            },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Save Place")
+                            OutlinedButton(
+                                onClick = {
+                                    pinLat = null
+                                    pinLng = null
+                                    editingPlaceId = null
+                                },
+                                modifier = Modifier.weight(0.36f),
+                                border = BorderStroke(1.dp, palette.border)
+                            ) {
+                                Text("Cancel", color = palette.textPrimary)
+                            }
+                            Button(
+                                onClick = {
+                                    val id = editingPlaceId ?: when {
+                                        pinIsHome -> "anchor_home"
+                                        pinIsWork -> "anchor_work"
+                                        else -> UUID.randomUUID().toString()
+                                    }
+                                    val entity = PlaceEntity(
+                                        id = id,
+                                        name = pinName.trim().ifBlank { "Saved Place" },
+                                        lat = pinLat!!,
+                                        lng = pinLng!!,
+                                        address = pinAddress,
+                                        isHomeAnchor = pinIsHome,
+                                        isWorkAnchor = pinIsWork,
+                                        outerRadiusM = pinOuter,
+                                        innerRadiusM = pinInner,
+                                        isMuted = pinIsMuted
+                                    )
+                                    onSavePlaceWithTags(entity, pinTagIds.toList())
+                                    status = "Saved '${entity.name}'"
+                                    pinLat = null
+                                    pinLng = null
+                                    editingPlaceId = null
+                                },
+                                modifier = Modifier.weight(0.64f),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
+                            ) {
+                                Text("Save Place")
+                            }
                         }
                     }
                 }
@@ -603,7 +651,15 @@ fun MapPlacesScreen(
                                 fontSize = 12.sp
                             )
                         }
-                        IconButton(onClick = { onDeletePlace(place.id) }) {
+                        IconButton(onClick = {
+                            if (editingPlaceId == place.id) {
+                                pinLat = null
+                                pinLng = null
+                                editingPlaceId = null
+                            }
+                            onDeletePlace(place.id)
+                            status = "Deleted '${place.name}'"
+                        }) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete place", tint = palette.textMuted)
                         }
                     }

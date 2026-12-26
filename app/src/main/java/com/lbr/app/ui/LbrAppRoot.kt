@@ -71,6 +71,7 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
     val geofences by viewModel.geofences.collectAsState()
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
     val hasMapsKey by viewModel.hasMapsKey.collectAsState()
+    val hasCrashLog by viewModel.hasCrashLog.collectAsState()
 
     var currentTab by remember { mutableStateOf(LbrTab.TASKS) }
     var overlayRoute by remember { mutableStateOf(LbrOverlayRoute.NONE) }
@@ -80,6 +81,9 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
 
     val coreHealth = remember(geofences.size, settings.onboardingCompleted, overlayRoute) {
         evaluateCoreHealth(context, geofences.size)
+    }
+    val healthLines = remember(coreHealth) {
+        coreHealth.map { "${if (it.ok) "OK" else "WARN"} | ${it.title}: ${it.detail}" }
     }
     val healthAllGood = remember(coreHealth) {
         coreHealth.take(3).all { it.ok }
@@ -106,11 +110,15 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
                 settings = settings,
                 geofences = geofences,
                 deliveries = deliveries,
+                hasCrashLog = hasCrashLog,
                 onBack = { overlayRoute = LbrOverlayRoute.NONE },
                 onTestReminder = viewModel::testReminderWithIdentity,
                 onTestVoice = viewModel::testVoiceWithIdentity,
                 onResyncGeofences = viewModel::resyncGeofences,
-                onOpenM0Lab = { overlayRoute = LbrOverlayRoute.M0_LAB }
+                onOpenM0Lab = { overlayRoute = LbrOverlayRoute.M0_LAB },
+                onExportDebugLog = viewModel::exportDebugLog,
+                onBuildDebugLog = viewModel::buildDebugLogReport,
+                onClearDebugLogs = viewModel::clearDebugLogs
             )
         }
 
@@ -226,6 +234,10 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
                             onClearMapsKey = viewModel::clearMapsKey,
                             onOpenReminderHealth = { overlayRoute = LbrOverlayRoute.REMINDER_HEALTH },
                             onOpenM0Lab = { overlayRoute = LbrOverlayRoute.M0_LAB },
+                            hasCrashLog = hasCrashLog,
+                            onExportDebugLog = { viewModel.exportDebugLog(healthLines) },
+                            onCopyDebugLog = { viewModel.buildDebugLogReport(healthLines) },
+                            onClearDebugLogs = viewModel::clearDebugLogs,
                             onExportJson = viewModel::exportLocalJsonSummary,
                             onResetOnboarding = viewModel::resetOnboarding,
                             onDeleteAllData = viewModel::deleteAllLocalData

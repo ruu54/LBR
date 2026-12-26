@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -80,6 +81,7 @@ fun GeminiLiveAssistantSheet(
     val pendingDraft by sessionClient.pendingDraft.collectAsState()
     val isMicActive by sessionClient.isMicActive.collectAsState()
     var textDraft by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
 
     val micPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -90,6 +92,14 @@ fun GeminiLiveAssistantSheet(
     LaunchedEffect(apiKey, settings.privacyMode) {
         if (settings.privacyMode != PrivacyMode.STRICT_OFFLINE && !apiKey.isNullOrBlank()) {
             sessionClient.connect(apiKey, settings)
+        } else {
+            sessionClient.disconnect()
+        }
+    }
+
+    LaunchedEffect(transcript.size, transcript.lastOrNull()?.text?.length) {
+        if (transcript.isNotEmpty()) {
+            listState.animateScrollToItem(transcript.lastIndex)
         }
     }
 
@@ -204,6 +214,7 @@ fun GeminiLiveAssistantSheet(
 
                 // Transcript
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 120.dp, max = 260.dp)

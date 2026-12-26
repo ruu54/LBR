@@ -2,6 +2,7 @@ package com.lbr.app.ui.home
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
@@ -31,10 +33,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +48,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -369,19 +373,66 @@ fun TasksHomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val aiEnabled = settings.privacyMode != PrivacyMode.STRICT_OFFLINE
-            SmallFloatingActionButton(
+            FloatingActionButton(
                 onClick = onOpenLiveAssistant,
-                containerColor = if (aiEnabled) palette.card else palette.surface,
-                contentColor = if (aiEnabled) palette.accent else palette.textMuted
+                shape = RoundedCornerShape(16.dp),
+                containerColor = Color.Transparent,
+                contentColor = Color.White,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                modifier = Modifier.size(56.dp)
             ) {
-                Icon(Icons.Filled.Mic, contentDescription = "Talk to ${settings.identity.companionName}")
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(
+                            if (aiEnabled) {
+                                Modifier
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF905EF1), Color(0xFFF96F88))
+                                        )
+                                    )
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                            } else {
+                                Modifier
+                                    .background(palette.surface)
+                                    .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Mic,
+                        contentDescription = "Talk to ${settings.identity.companionName}",
+                        tint = if (aiEnabled) Color.White else palette.textMuted,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    if (aiEnabled) {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(12.dp)
+                        )
+                    }
+                }
             }
             FloatingActionButton(
                 onClick = onAddTask,
+                shape = RoundedCornerShape(16.dp),
                 containerColor = palette.accent,
-                contentColor = Color.White
+                contentColor = Color.White,
+                modifier = Modifier.size(56.dp)
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Add reminder")
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = "Add reminder",
+                    modifier = Modifier.size(26.dp)
+                )
             }
         }
     }

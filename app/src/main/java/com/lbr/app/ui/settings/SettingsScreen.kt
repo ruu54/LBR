@@ -81,6 +81,10 @@ fun SettingsScreen(
     onClearMapsKey: () -> Unit,
     onOpenReminderHealth: () -> Unit,
     onOpenM0Lab: () -> Unit,
+    hasCrashLog: Boolean,
+    onExportDebugLog: () -> Unit,
+    onCopyDebugLog: () -> String,
+    onClearDebugLogs: () -> Unit,
     onExportJson: suspend () -> String,
     onResetOnboarding: () -> Unit,
     onDeleteAllData: () -> Unit
@@ -130,12 +134,37 @@ fun SettingsScreen(
 
         item {
             Text("Settings", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("LBR v1.0.1 · Full App", color = palette.textMuted, fontSize = 12.sp)
+            Text("LBR v1.0.2 · Full App", color = palette.textMuted, fontSize = 12.sp)
         }
 
         // Group 1: Reminder Health & Diagnostics
         item {
             SettingsCard("1 · REMINDER HEALTH & DIAGNOSTICS") {
+                if (hasCrashLog) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = palette.care.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, palette.care.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                "Crash log captured — export or copy to debug",
+                                color = palette.care,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "API keys and GPS coordinates are automatically redacted.",
+                                color = palette.textMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -156,6 +185,35 @@ fun SettingsScreen(
                     }
                     OutlinedButton(onClick = onOpenReminderHealth, border = BorderStroke(1.dp, palette.accent)) {
                         Text("Open", fontSize = 12.sp, color = palette.accent)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onExportDebugLog,
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, if (hasCrashLog) palette.care else palette.accent)
+                    ) {
+                        Text(
+                            "Export Debug Log",
+                            fontSize = 12.sp,
+                            color = if (hasCrashLog) palette.care else palette.accent
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val report = onCopyDebugLog()
+                            clipboard.setText(AnnotatedString(report))
+                            Toast.makeText(context, "Debug log copied (API keys & GPS redacted)", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, palette.border)
+                    ) {
+                        Text("Copy Debug Log", fontSize = 12.sp, color = palette.textPrimary)
+                    }
+                }
+                if (hasCrashLog) {
+                    TextButton(onClick = onClearDebugLogs) {
+                        Text("Clear Logs", fontSize = 12.sp, color = palette.textMuted)
                     }
                 }
                 OutlinedButton(

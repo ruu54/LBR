@@ -154,11 +154,15 @@ fun ReminderHealthScreen(
     settings: CompanionSettings,
     geofences: List<GeofenceRegistrationEntity>,
     deliveries: List<ReminderDeliveryEntity>,
+    hasCrashLog: Boolean,
     onBack: () -> Unit,
     onTestReminder: () -> Unit,
     onTestVoice: () -> Unit,
     onResyncGeofences: () -> Unit,
-    onOpenM0Lab: () -> Unit
+    onOpenM0Lab: () -> Unit,
+    onExportDebugLog: (List<String>) -> Unit,
+    onBuildDebugLog: (List<String>) -> String,
+    onClearDebugLogs: () -> Unit
 ) {
     val palette = LocalLbrPalette.current
     val context = LocalContext.current
@@ -174,6 +178,9 @@ fun ReminderHealthScreen(
             },
             ok = true
         )
+    }
+    val healthLines = remember(rows) {
+        rows.map { "${if (it.ok) "OK" else "WARN"} | ${it.title}: ${it.detail}" }
     }
 
     LazyColumn(
@@ -205,6 +212,48 @@ fun ReminderHealthScreen(
                     border = BorderStroke(1.dp, palette.border)
                 ) {
                     Text("Refresh", fontSize = 12.sp, color = palette.textPrimary)
+                }
+            }
+        }
+
+        if (hasCrashLog) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = palette.care.copy(alpha = 0.14f)),
+                    border = BorderStroke(1.dp, palette.care.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Recent crash captured",
+                            color = palette.care,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Export the crash log to share stack trace details (API keys and GPS coordinates are redacted).",
+                            color = palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onExportDebugLog(healthLines) },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.care)
+                            ) {
+                                Text("Export Crash Log", fontSize = 12.sp, color = Color.White)
+                            }
+                            OutlinedButton(
+                                onClick = onClearDebugLogs,
+                                border = BorderStroke(1.dp, palette.border)
+                            ) {
+                                Text("Clear", fontSize = 12.sp, color = palette.textPrimary)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -274,25 +323,33 @@ fun ReminderHealthScreen(
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = {
-                        val healthLines = rows.map { "${if (it.ok) "OK" else "WARN"} | ${it.title}: ${it.detail}" }
-                        val dev = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})"
-                        val report = DeliveryLogStore.formatPlainTextReport(healthLines, dev)
-                        clipboardManager.setText(AnnotatedString(report))
-                        Toast.makeText(context, "Health report copied (no API key or GPS)", Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { onExportDebugLog(healthLines) },
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, palette.accent)
                 ) {
-                    Text("Copy Log", fontSize = 12.sp, color = palette.accent)
+                    Text("Export Debug Log", fontSize = 12.sp, color = palette.accent)
                 }
                 OutlinedButton(
-                    onClick = onOpenM0Lab,
+                    onClick = {
+                        val report = onBuildDebugLog(healthLines)
+                        clipboardManager.setText(AnnotatedString(report))
+                        Toast.makeText(context, "Debug log copied (no API key or GPS)", Toast.LENGTH_SHORT).show()
+                    },
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, palette.border)
                 ) {
-                    Text("Open M0 Lab", fontSize = 12.sp, color = palette.textPrimary)
+                    Text("Copy Debug Log", fontSize = 12.sp, color = palette.textPrimary)
                 }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onOpenM0Lab,
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, palette.border)
+            ) {
+                Text("Open M0 Lab", fontSize = 12.sp, color = palette.textPrimary)
             }
         }
 

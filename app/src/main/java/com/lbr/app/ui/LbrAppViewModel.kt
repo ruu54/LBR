@@ -38,12 +38,15 @@ import com.lbr.app.domain.model.PromptPayload
 import com.lbr.app.domain.model.VoiceOutputMode
 import com.lbr.app.domain.sync.MemorySyncAdapter
 import com.lbr.app.engine.audio.ReminderPlaybackService
+import com.lbr.app.engine.delivery.DeliveryLogStore
 import com.lbr.app.engine.delivery.ReminderDeliveryEngine
+import com.lbr.app.engine.diagnostics.AppDebugLogStore
 import com.lbr.app.engine.geofence.ActivityRecognitionManager
 import com.lbr.app.engine.geofence.GeofenceRegistryManager
 import com.lbr.app.engine.live.GeminiLiveSessionClient
 import com.lbr.app.engine.orchestrator.ReminderTriggerOrchestrator
 import com.lbr.app.engine.tts.EscapePlanCacheWorker
+import android.os.Build
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -137,6 +140,8 @@ class LbrAppViewModel @Inject constructor(
     private val _hasMapsKey = MutableStateFlow(secretStorage.hasSecret(SecretStorage.KEY_MAPS_API))
     val hasMapsKey: StateFlow<Boolean> = _hasMapsKey.asStateFlow()
 
+    val hasCrashLog: StateFlow<Boolean> = AppDebugLogStore.hasCrashLog
+
     val liveSessionClient: GeminiLiveSessionClient = GeminiLiveSessionClient(
         okHttpClient = okHttpClient,
         commandExecutor = commandExecutor,
@@ -204,6 +209,7 @@ class LbrAppViewModel @Inject constructor(
                     Toast.makeText(context, "Profile picture updated!", Toast.LENGTH_SHORT).show()
                 }
                 .onFailure { err ->
+                    AppDebugLogStore.e("Avatar", "saveAvatarFromUri failed", err)
                     Toast.makeText(context, "Could not save photo: ${err.message}", Toast.LENGTH_SHORT).show()
                 }
         }
@@ -257,6 +263,7 @@ class LbrAppViewModel @Inject constructor(
                     Toast.makeText(context, "OK (${res.latencyMs}ms): ${res.spokenText.take(60)}", Toast.LENGTH_LONG).show()
                 }
                 .onFailure { err ->
+                    AppDebugLogStore.w("GeminiTest", "testGeminiConnection failed: ${err.message}", err)
                     Toast.makeText(context, "Failed: ${err.message?.take(80)}", Toast.LENGTH_LONG).show()
                 }
         }
@@ -279,9 +286,14 @@ class LbrAppViewModel @Inject constructor(
 
     fun savePlaceWithTags(place: PlaceEntity, tagIds: List<String>) {
         viewModelScope.launch {
-            repository.savePlaceWithTags(place, tagIds)
-            geofenceRegistryManager.syncGeofences()
-            Toast.makeText(context, "Saved place: ${place.name}", Toast.LENGTH_SHORT).show()
+            runCatching {
+                repository.savePlaceWithTags(place, tagIds)
+                geofenceRegistryManager.syncGeofences()
+                Toast.makeText(context, "Saved place: ${place.name}", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                AppDebugLogStore.e("Places", "Failed to save place '${place.name}'", err)
+                Toast.makeText(context, "Failed to save place: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -309,8 +321,13 @@ class LbrAppViewModel @Inject constructor(
 
     fun deletePlace(placeId: String) {
         viewModelScope.launch {
-            repository.deletePlace(placeId)
-            geofenceRegistryManager.syncGeofences()
+            runCatching {
+                repository.deletePlace(placeId)
+                geofenceRegistryManager.syncGeofences()
+            }.onFailure { err ->
+                AppDebugLogStore.e("Places", "Failed to delete place id=$placeId", err)
+                Toast.makeText(context, "Failed to delete place: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -335,10 +352,15 @@ class LbrAppViewModel @Inject constructor(
         tagIds: List<String>
     ) {
         viewModelScope.launch {
-            val saved = repository.saveTaskWithDetails(task, checklist, placeIds, tagIds)
-            EscapePlanCacheWorker.enqueue(context, saved.id)
-            geofenceRegistryManager.syncGeofences()
-            Toast.makeText(context, "Saved: ${saved.title}", Toast.LENGTH_SHORT).show()
+            runCatching {
+                val saved = repository.saveTaskWithDetails(task, checklist, placeIds, tagIds)
+                EscapePlanCacheWorker.enqueue(context, saved.id)
+                geofenceRegistryManager.syncGeofences()
+                Toast.makeText(context, "Saved: ${saved.title}", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                AppDebugLogStore.e("Tasks", "Failed to save task '${task.title}'", err)
+                Toast.makeText(context, "Failed to save task: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -428,6 +450,49 @@ class LbrAppViewModel @Inject constructor(
     }
 
     suspend fun exportLocalJsonSummary(): String = repository.exportFullJson(settings.value)
+
+    fun buildDebugLogReport(healthLines: List<String>): String {
+        val pkgInfo = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+        val versionName = pkgInfo?.versionName ?: "1.0.2"
+        val versionCode = if (pkgInfo == null) {
+            6L
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.versionCode.toLong()
+        }
+        val dev = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})"
+        val s = settings.value
+        val settingsSummary = buildString {
+            append("privacyMode=${s.privacyMode.name}, ttsTier=${s.ttsTier.name}, voiceOutputMode=${s.voiceOutputMode.name}, ")
+            append("brainModel=${s.brainModel}, ttsModel=${s.ttsModel}, liveModel=${s.liveModel}, ")
+            append("outerRadiusM=${s.defaultOuterRadiusMeters}, innerRadiusM=${s.defaultInnerRadiusMeters}, ")
+            append("doubleRing=${s.doubleRingEnabled}")
+        }
+        val deliveryReport = DeliveryLogStore.formatPlainTextReport(healthLines, dev)
+        return AppDebugLogStore.buildExportReport(
+            appVersion = "$versionName ($versionCode)",
+            deviceSummary = dev,
+            settingsSummary = settingsSummary,
+            healthLines = healthLines,
+            deliveryReport = deliveryReport
+        )
+    }
+
+    fun exportDebugLog(healthLines: List<String>) {
+        val report = buildDebugLogReport(healthLines)
+        AppDebugLogStore.shareDebugLog(context, report)
+            .onFailure { err ->
+                AppDebugLogStore.e("DebugLog", "Failed to share debug log", err)
+                Toast.makeText(context, "Could not open share sheet: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    fun clearDebugLogs() {
+        AppDebugLogStore.clearLogs()
+        Toast.makeText(context, "Debug logs cleared", Toast.LENGTH_SHORT).show()
+    }
 
     fun deleteAllLocalData() {
         viewModelScope.launch {
