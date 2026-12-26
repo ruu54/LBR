@@ -32,3 +32,14 @@
 # Tink optional annotations
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+
+# osmdroid
+-keep class org.osmdroid.** { *; }
+-dontwarn org.osmdroid.**
+-dontwarn org.slf4j.**
+
+# WorkManager & Hilt Workers
+-keep class androidx.work.** { *; }
+-keep class androidx.hilt.work.** { *; }
+-keep class * extends androidx.work.ListenableWorker { *; }
+-keep class com.lbr.app.engine.tts.EscapePlanCacheWorker { *; }

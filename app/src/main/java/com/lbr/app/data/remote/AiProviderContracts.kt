@@ -10,12 +10,12 @@ data class ProviderConfig(
     val apiKey: String,
     val baseHttpUrl: String = "https://generativelanguage.googleapis.com",
     val baseWsUrl: String = "wss://generativelanguage.googleapis.com",
-    val brainModel: String = "gemini-3.5-flash-lite",
-    val ttsModel: String = "gemini-3.8-flash-lite-tts",
+    val brainModel: String = "gemini-3.8-flash",
+    val ttsModel: String = "gemini-3.8-flash-tts",
     val liveModel: String = "gemini-live-1",
     val voiceName: String = "Kore",
     val liveVoiceName: String = "Fola",
-    val timeoutMs: Long = 12_000L
+    val timeoutMs: Long = 20_000L
 )
 
 data class BrainScript(

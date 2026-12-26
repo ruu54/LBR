@@ -1,6 +1,5 @@
 package com.lbr.app.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,11 +29,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.lbr.app.data.repository.TaskWithDetails
 import com.lbr.app.domain.command.AppCommand
-import com.lbr.app.domain.model.CompanionSettings
 import com.lbr.app.ui.health.ReminderHealthScreen
 import com.lbr.app.ui.health.evaluateCoreHealth
+import com.lbr.app.ui.home.TaskEditorSheet
 import com.lbr.app.ui.home.TasksHomeScreen
+import com.lbr.app.ui.live.GeminiLiveAssistantSheet
 import com.lbr.app.ui.m0.M0FeasibilityLabScreen
 import com.lbr.app.ui.map.MapPlacesScreen
 import com.lbr.app.ui.memory.MemoryRoutineScreen
@@ -60,10 +61,12 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
     val context = LocalContext.current
     val palette = LocalLbrPalette.current
     val settings by viewModel.settings.collectAsState()
-    val places by viewModel.places.collectAsState()
-    val tasks by viewModel.tasks.collectAsState()
+    val placesWithTags by viewModel.placesWithTags.collectAsState()
+    val allTags by viewModel.tags.collectAsState()
+    val tasksWithDetails by viewModel.tasksWithDetails.collectAsState()
     val habitNotes by viewModel.habitNotes.collectAsState()
     val spokenLogs by viewModel.spokenLogs.collectAsState()
+    val routineEvents by viewModel.routineEvents.collectAsState()
     val deliveries by viewModel.deliveries.collectAsState()
     val geofences by viewModel.geofences.collectAsState()
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
@@ -71,6 +74,9 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
 
     var currentTab by remember { mutableStateOf(LbrTab.TASKS) }
     var overlayRoute by remember { mutableStateOf(LbrOverlayRoute.NONE) }
+    var showTaskEditor by remember { mutableStateOf(false) }
+    var editingTask by remember { mutableStateOf<TaskWithDetails?>(null) }
+    var showLiveSheet by remember { mutableStateOf(false) }
 
     val coreHealth = remember(geofences.size, settings.onboardingCompleted, overlayRoute) {
         evaluateCoreHealth(context, geofences.size)
@@ -83,7 +89,7 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
         OnboardingScreen(
             settings = settings,
             hasGeminiKey = hasGeminiKey,
-            placeCount = places.size,
+            placeCount = placesWithTags.size,
             onUpdateSettings = viewModel::updateSettings,
             onPickAvatarUri = viewModel::saveAvatarFromUri,
             onRemoveAvatar = viewModel::removeAvatar,
@@ -103,6 +109,7 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
                 onBack = { overlayRoute = LbrOverlayRoute.NONE },
                 onTestReminder = viewModel::testReminderWithIdentity,
                 onTestVoice = viewModel::testVoiceWithIdentity,
+                onResyncGeofences = viewModel::resyncGeofences,
                 onOpenM0Lab = { overlayRoute = LbrOverlayRoute.M0_LAB }
             )
         }
@@ -154,37 +161,45 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
                     when (currentTab) {
                         LbrTab.TASKS -> TasksHomeScreen(
                             settings = settings,
-                            tasks = tasks,
-                            placeCount = places.size,
+                            tasks = tasksWithDetails,
+                            allPlaces = placesWithTags,
+                            placeCount = placesWithTags.size,
                             healthAllGood = healthAllGood,
                             onOpenReminderHealth = { overlayRoute = LbrOverlayRoute.REMINDER_HEALTH },
                             onOpenSettings = { currentTab = LbrTab.SETTINGS },
-                            onAddManualHint = {
-                                Toast.makeText(context, "Manual task editor arrives in Milestone M2", Toast.LENGTH_SHORT).show()
+                            onAddTask = {
+                                editingTask = null
+                                showTaskEditor = true
                             },
-                            onLiveMicHint = {
-                                Toast.makeText(
-                                    context,
-                                    "${settings.identity.companionName}'s Live Voice & Settings control arrives in M5",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            onEditTask = { task ->
+                                editingTask = task
+                                showTaskEditor = true
+                            },
+                            onCompleteTask = viewModel::completeTask,
+                            onReopenTask = viewModel::reopenTask,
+                            onTestTriggerTask = viewModel::testTriggerTask,
+                            onOpenLiveAssistant = { showLiveSheet = true }
                         )
 
                         LbrTab.MAP -> MapPlacesScreen(
                             settings = settings,
-                            places = places,
+                            placesWithTags = placesWithTags,
+                            allTags = allTags,
+                            onSearchPlaces = viewModel::searchPlaces,
                             onUpdateDefaultRadius = { outer, inner ->
                                 viewModel.executeCommand(AppCommand.SetRadius(outer, inner))
                             },
-                            onPinPlace = viewModel::pinAnchorPlace,
-                            onDeletePlace = viewModel::deletePlace
+                            onSavePlaceWithTags = viewModel::savePlaceWithTags,
+                            onDeletePlace = viewModel::deletePlace,
+                            onCreateTag = viewModel::createTag,
+                            onDeleteTag = viewModel::deleteTag
                         )
 
                         LbrTab.MEMORY -> MemoryRoutineScreen(
                             settings = settings,
                             habitNotes = habitNotes,
                             spokenLogs = spokenLogs,
+                            routineEvents = routineEvents,
                             syncProviderName = viewModel.memorySyncAdapter.providerName,
                             onToggleRoutineLearning = { enabled ->
                                 viewModel.executeCommand(
@@ -201,10 +216,12 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
                             hasMapsKey = hasMapsKey,
                             healthAllGood = healthAllGood,
                             onUpdateSettings = viewModel::updateSettings,
+                            onSetVoiceOutputMode = viewModel::setVoiceOutputMode,
                             onPickAvatarUri = viewModel::saveAvatarFromUri,
                             onRemoveAvatar = viewModel::removeAvatar,
                             onSaveGeminiKey = viewModel::saveGeminiKey,
                             onClearGeminiKey = viewModel::clearGeminiKey,
+                            onTestGeminiKey = viewModel::testGeminiConnection,
                             onSaveMapsKey = viewModel::saveMapsKey,
                             onClearMapsKey = viewModel::clearMapsKey,
                             onOpenReminderHealth = { overlayRoute = LbrOverlayRoute.REMINDER_HEALTH },
@@ -215,6 +232,36 @@ fun LbrAppRoot(viewModel: LbrAppViewModel) {
                         )
                     }
                 }
+            }
+
+            if (showTaskEditor) {
+                TaskEditorSheet(
+                    existing = editingTask,
+                    places = placesWithTags,
+                    tags = allTags,
+                    onDismiss = { showTaskEditor = false; editingTask = null },
+                    onSave = { task, checklist, placeIds, tagIds ->
+                        viewModel.saveTask(task, checklist, placeIds, tagIds)
+                        showTaskEditor = false
+                        editingTask = null
+                    },
+                    onDelete = { taskId ->
+                        viewModel.deleteTask(taskId)
+                        showTaskEditor = false
+                        editingTask = null
+                    }
+                )
+            }
+
+            if (showLiveSheet) {
+                GeminiLiveAssistantSheet(
+                    settings = settings,
+                    apiKey = viewModel.getGeminiApiKey(),
+                    sessionClient = viewModel.liveSessionClient,
+                    onSaveDraftNow = viewModel::saveDraftAndSync,
+                    onOpenSettings = { currentTab = LbrTab.SETTINGS },
+                    onDismiss = { showLiveSheet = false }
+                )
             }
         }
     }

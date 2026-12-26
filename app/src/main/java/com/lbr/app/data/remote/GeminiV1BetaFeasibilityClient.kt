@@ -66,7 +66,10 @@ class GeminiV1BetaFeasibilityClient(
                 put(
                     "generation_config",
                     buildJsonObject {
-                        put("max_output_tokens", 200)
+                        put("max_output_tokens", 512)
+                        if (!config.brainModel.contains("lite", ignoreCase = true)) {
+                            put("thinking_level", "low")
+                        }
                     }
                 )
             }

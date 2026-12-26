@@ -19,6 +19,12 @@ enum class TtsTier {
     GEMINI_AI
 }
 
+enum class VoiceOutputMode {
+    BLUETOOTH_ONLY,
+    BLUETOOTH_AND_SPEAKER,
+    OFF
+}
+
 enum class MemoryType {
     FACT,
     PREFERENCE,
@@ -104,8 +110,8 @@ data class CompanionSettings(
     val useDarkTheme: Boolean = true,
     // AI & Voice
     val ttsTier: TtsTier = TtsTier.SYSTEM,
-    val brainModel: String = "gemini-3.5-flash-lite",
-    val ttsModel: String = "gemini-3.8-flash-lite-tts",
+    val brainModel: String = "gemini-3.8-flash",
+    val ttsModel: String = "gemini-3.8-flash-tts",
     val liveModel: String = "gemini-live-1",
     val ttsVoiceName: String = "Kore",
     val liveVoiceName: String = "Fola",
@@ -120,6 +126,7 @@ data class CompanionSettings(
     val leavingSoonEnabled: Boolean = false,
     val adaptiveTrackingEnabled: Boolean = true,
     // Delivery & Audio
+    val voiceOutputMode: VoiceOutputMode = VoiceOutputMode.BLUETOOTH_ONLY,
     val twsOnlyVoice: Boolean = true,
     val audioDuckingEnabled: Boolean = true,
     val lockscreenRedaction: Boolean = true,

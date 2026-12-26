@@ -14,6 +14,7 @@ import com.lbr.app.domain.model.CompanionSettings
 import com.lbr.app.domain.model.PrivacyMode
 import com.lbr.app.domain.model.ReminderIntensity
 import com.lbr.app.domain.model.TtsTier
+import com.lbr.app.domain.model.VoiceOutputMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -29,9 +30,27 @@ class CompanionSettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) : SettingsStore {
 
-    override val settings: Flow<CompanionSettings> = context.lbrSettingsDataStore.data.map { p ->
+    private fun readSettings(p: Preferences): CompanionSettings {
         val default = CompanionSettings()
-        CompanionSettings(
+        val migratedFlash38 = p[K_MIGRATED_FLASH_38] ?: false
+        val rawBrain = p[K_BRAIN_MODEL] ?: default.brainModel
+        val rawTts = p[K_TTS_MODEL] ?: default.ttsModel
+        val brainModel = if (!migratedFlash38 && rawBrain == "gemini-3.5-flash-lite") {
+            "gemini-3.8-flash"
+        } else {
+            rawBrain
+        }
+        val ttsModel = if (!migratedFlash38 && rawTts == "gemini-3.8-flash-lite-tts") {
+            "gemini-3.8-flash-tts"
+        } else {
+            rawTts
+        }
+        val legacySpeakerOptIn = p[K_SPEAKER_OPT_IN] ?: default.speakerFallbackOptIn
+        val voiceMode = p[K_VOICE_OUTPUT_MODE]
+            ?.let { runCatching { VoiceOutputMode.valueOf(it) }.getOrNull() }
+            ?: if (legacySpeakerOptIn) VoiceOutputMode.BLUETOOTH_AND_SPEAKER else VoiceOutputMode.BLUETOOTH_ONLY
+
+        return CompanionSettings(
             onboardingCompleted = p[K_ONBOARDING_DONE] ?: default.onboardingCompleted,
             identity = CompanionIdentity(
                 companionName = p[K_COMPANION_NAME] ?: default.identity.companionName,
@@ -45,8 +64,8 @@ class CompanionSettingsRepository @Inject constructor(
             ),
             useDarkTheme = p[K_DARK_THEME] ?: default.useDarkTheme,
             ttsTier = p[K_TTS_TIER]?.let { runCatching { TtsTier.valueOf(it) }.getOrNull() } ?: default.ttsTier,
-            brainModel = p[K_BRAIN_MODEL] ?: default.brainModel,
-            ttsModel = p[K_TTS_MODEL] ?: default.ttsModel,
+            brainModel = brainModel,
+            ttsModel = ttsModel,
             liveModel = p[K_LIVE_MODEL] ?: default.liveModel,
             ttsVoiceName = p[K_TTS_VOICE] ?: default.ttsVoiceName,
             liveVoiceName = p[K_LIVE_VOICE] ?: default.liveVoiceName,
@@ -60,10 +79,11 @@ class CompanionSettingsRepository @Inject constructor(
             exitWarningEnabled = p[K_EXIT_WARNING] ?: default.exitWarningEnabled,
             leavingSoonEnabled = p[K_LEAVING_SOON] ?: default.leavingSoonEnabled,
             adaptiveTrackingEnabled = p[K_ADAPTIVE_TRACKING] ?: default.adaptiveTrackingEnabled,
-            twsOnlyVoice = p[K_TWS_ONLY] ?: default.twsOnlyVoice,
+            voiceOutputMode = voiceMode,
+            twsOnlyVoice = voiceMode == VoiceOutputMode.BLUETOOTH_ONLY,
             audioDuckingEnabled = p[K_DUCKING] ?: default.audioDuckingEnabled,
             lockscreenRedaction = p[K_LOCKSCREEN_REDACT] ?: default.lockscreenRedaction,
-            speakerFallbackOptIn = p[K_SPEAKER_OPT_IN] ?: default.speakerFallbackOptIn,
+            speakerFallbackOptIn = voiceMode == VoiceOutputMode.BLUETOOTH_AND_SPEAKER,
             overlayEnabled = p[K_OVERLAY] ?: default.overlayEnabled,
             fullScreenPopupEnabled = p[K_FULLSCREEN] ?: default.fullScreenPopupEnabled,
             privacyMode = p[K_PRIVACY_MODE]?.let { runCatching { PrivacyMode.valueOf(it) }.getOrNull() }
@@ -78,53 +98,13 @@ class CompanionSettingsRepository @Inject constructor(
         )
     }
 
+    override val settings: Flow<CompanionSettings> = context.lbrSettingsDataStore.data.map { p ->
+        readSettings(p)
+    }
+
     override suspend fun update(transform: (CompanionSettings) -> CompanionSettings) {
         context.lbrSettingsDataStore.edit { p ->
-            val current = CompanionSettings(
-                onboardingCompleted = p[K_ONBOARDING_DONE] ?: false,
-                identity = CompanionIdentity(
-                    companionName = p[K_COMPANION_NAME] ?: CompanionIdentity.DEFAULT_COMPANION_NAME,
-                    companionAvatarPath = p[K_AVATAR_PATH],
-                    companionAvatarUpdatedAt = p[K_AVATAR_UPDATED_AT] ?: 0L,
-                    accentHex = p[K_ACCENT_HEX] ?: CompanionIdentity.DEFAULT_ACCENT_HEX,
-                    userNickname = p[K_USER_NICKNAME] ?: CompanionIdentity.DEFAULT_USER_NICKNAME,
-                    vibe = p[K_VIBE] ?: "Casual sister-like",
-                    customPersonaPrompt = p[K_CUSTOM_PERSONA] ?: "",
-                    languageMode = p[K_LANGUAGE_MODE] ?: "Mixed Indonesian-English"
-                ),
-                useDarkTheme = p[K_DARK_THEME] ?: true,
-                ttsTier = p[K_TTS_TIER]?.let { runCatching { TtsTier.valueOf(it) }.getOrNull() } ?: TtsTier.SYSTEM,
-                brainModel = p[K_BRAIN_MODEL] ?: "gemini-3.5-flash-lite",
-                ttsModel = p[K_TTS_MODEL] ?: "gemini-3.8-flash-lite-tts",
-                liveModel = p[K_LIVE_MODEL] ?: "gemini-live-1",
-                ttsVoiceName = p[K_TTS_VOICE] ?: "Kore",
-                liveVoiceName = p[K_LIVE_VOICE] ?: "Fola",
-                careNudgeFrequency = p[K_CARE_FREQ] ?: "Gentle",
-                defaultOuterRadiusMeters = p[K_OUTER_RADIUS] ?: 500,
-                defaultInnerRadiusMeters = p[K_INNER_RADIUS] ?: 150,
-                reminderIntensity = p[K_INTENSITY]?.let { runCatching { ReminderIntensity.valueOf(it) }.getOrNull() }
-                    ?: ReminderIntensity.BALANCED,
-                doubleRingEnabled = p[K_DOUBLE_RING] ?: true,
-                speedAwareLeadEnabled = p[K_SPEED_LEAD] ?: true,
-                exitWarningEnabled = p[K_EXIT_WARNING] ?: true,
-                leavingSoonEnabled = p[K_LEAVING_SOON] ?: false,
-                adaptiveTrackingEnabled = p[K_ADAPTIVE_TRACKING] ?: true,
-                twsOnlyVoice = p[K_TWS_ONLY] ?: true,
-                audioDuckingEnabled = p[K_DUCKING] ?: true,
-                lockscreenRedaction = p[K_LOCKSCREEN_REDACT] ?: true,
-                speakerFallbackOptIn = p[K_SPEAKER_OPT_IN] ?: false,
-                overlayEnabled = p[K_OVERLAY] ?: false,
-                fullScreenPopupEnabled = p[K_FULLSCREEN] ?: false,
-                privacyMode = p[K_PRIVACY_MODE]?.let { runCatching { PrivacyMode.valueOf(it) }.getOrNull() }
-                    ?: PrivacyMode.STRICT_OFFLINE,
-                routineLearningEnabled = p[K_ROUTINE_LEARNING] ?: true,
-                shareRoutineWithAi = p[K_SHARE_ROUTINE] ?: true,
-                shareHabitsWithAi = p[K_SHARE_HABITS] ?: true,
-                shareSpokenHistoryWithAi = p[K_SHARE_HISTORY] ?: true,
-                historyRetentionDays = p[K_RETENTION_DAYS] ?: 30,
-                googleTasksSyncEnabled = p[K_GOOGLE_TASKS_SYNC] ?: false,
-                cloudMemorySyncEnabled = p[K_CLOUD_MEMORY_SYNC] ?: false
-            )
+            val current = readSettings(p)
             val next = transform(current)
             p[K_ONBOARDING_DONE] = next.onboardingCompleted
             p[K_COMPANION_NAME] = next.identity.companionName
@@ -146,6 +126,7 @@ class CompanionSettingsRepository @Inject constructor(
             p[K_LIVE_MODEL] = next.liveModel
             p[K_TTS_VOICE] = next.ttsVoiceName
             p[K_LIVE_VOICE] = next.liveVoiceName
+            p[K_MIGRATED_FLASH_38] = true
             p[K_CARE_FREQ] = next.careNudgeFrequency
             p[K_OUTER_RADIUS] = next.defaultOuterRadiusMeters
             p[K_INNER_RADIUS] = next.defaultInnerRadiusMeters
@@ -155,10 +136,11 @@ class CompanionSettingsRepository @Inject constructor(
             p[K_EXIT_WARNING] = next.exitWarningEnabled
             p[K_LEAVING_SOON] = next.leavingSoonEnabled
             p[K_ADAPTIVE_TRACKING] = next.adaptiveTrackingEnabled
-            p[K_TWS_ONLY] = next.twsOnlyVoice
+            p[K_VOICE_OUTPUT_MODE] = next.voiceOutputMode.name
+            p[K_TWS_ONLY] = next.voiceOutputMode == VoiceOutputMode.BLUETOOTH_ONLY
             p[K_DUCKING] = next.audioDuckingEnabled
             p[K_LOCKSCREEN_REDACT] = next.lockscreenRedaction
-            p[K_SPEAKER_OPT_IN] = next.speakerFallbackOptIn
+            p[K_SPEAKER_OPT_IN] = next.voiceOutputMode == VoiceOutputMode.BLUETOOTH_AND_SPEAKER
             p[K_OVERLAY] = next.overlayEnabled
             p[K_FULLSCREEN] = next.fullScreenPopupEnabled
             p[K_PRIVACY_MODE] = next.privacyMode.name
@@ -189,6 +171,7 @@ class CompanionSettingsRepository @Inject constructor(
         private val K_LIVE_MODEL = stringPreferencesKey("live_model")
         private val K_TTS_VOICE = stringPreferencesKey("tts_voice_name")
         private val K_LIVE_VOICE = stringPreferencesKey("live_voice_name")
+        private val K_MIGRATED_FLASH_38 = booleanPreferencesKey("migrated_flash_38_defaults")
         private val K_CARE_FREQ = stringPreferencesKey("care_nudge_frequency")
         private val K_OUTER_RADIUS = intPreferencesKey("default_outer_radius_m")
         private val K_INNER_RADIUS = intPreferencesKey("default_inner_radius_m")
@@ -198,6 +181,7 @@ class CompanionSettingsRepository @Inject constructor(
         private val K_EXIT_WARNING = booleanPreferencesKey("exit_warning_enabled")
         private val K_LEAVING_SOON = booleanPreferencesKey("leaving_soon_enabled")
         private val K_ADAPTIVE_TRACKING = booleanPreferencesKey("adaptive_tracking_enabled")
+        private val K_VOICE_OUTPUT_MODE = stringPreferencesKey("voice_output_mode")
         private val K_TWS_ONLY = booleanPreferencesKey("tws_only_voice")
         private val K_DUCKING = booleanPreferencesKey("audio_ducking_enabled")
         private val K_LOCKSCREEN_REDACT = booleanPreferencesKey("lockscreen_redaction")

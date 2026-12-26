@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -27,6 +28,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Lbr">
 
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -36,6 +48,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.popup.TaskPopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.Lbr" />
 
         <!-- Android 15-compliant foreground service for background TTS / audio focus / BT disconnect abort -->
         <service
@@ -49,9 +70,32 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- Floating overlay card shown over unlocked apps when permitted -->
+        <service
+            android:name=".engine.delivery.TaskOverlayService"
+            android:exported="false" />
+
         <receiver
             android:name=".engine.geofence.M0GeofenceReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".engine.geofence.ProductionGeofenceReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".engine.geofence.ActivityTransitionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".engine.geofence.BootAndPackageReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".engine.geofence.ProximityLocationReceiver"

@@ -16,6 +16,10 @@ import com.google.android.gms.location.Granularity
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.lbr.app.data.local.db.PlaceDao
+import com.lbr.app.data.local.prefs.SettingsStore
+import com.lbr.app.data.repository.LbrRepository
+import com.lbr.app.domain.model.CompanionIdentity
 import com.lbr.app.domain.model.DeliveryChannel
 import com.lbr.app.domain.model.DeliveryOutcome
 import com.lbr.app.domain.model.GeoPoint
@@ -24,34 +28,86 @@ import com.lbr.app.engine.audio.BluetoothAudioMonitor
 import com.lbr.app.engine.audio.ReminderPlaybackService
 import com.lbr.app.engine.delivery.DeliveryLogStore
 import com.lbr.app.engine.delivery.ReminderDeliveryEngine
+import com.lbr.app.engine.orchestrator.ReminderTriggerOrchestrator
+import com.lbr.app.engine.orchestrator.RingTriggerEvent
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import javax.inject.Inject
 import kotlin.math.roundToInt
 
 /**
- * M0 Adaptive Proximity Probe (foregroundServiceType=location).
- * Uses PendingIntent-based FusedLocationProviderClient delivery with maxUpdateDelay=0
- * so updates survive screen-off Doze without batching behind an in-process callback.
+ * Adaptive Proximity Service (foregroundServiceType=location).
+ * Supports both:
+ * - MODE_M0_PROBE (used by M0 Feasibility Lab without touching real tasks)
+ * - MODE_PRODUCTION (AND-gated PendingIntent tracking across real Room places & speed-aware lead)
  */
+@AndroidEntryPoint
 class AdaptiveProximityService : Service() {
 
+    @Inject lateinit var placeDao: PlaceDao
+    @Inject lateinit var repository: LbrRepository
+    @Inject lateinit var settingsStore: SettingsStore
+    @Inject lateinit var anchorStateStore: AnchorStateStore
+    @Inject lateinit var orchestrator: ReminderTriggerOrchestrator
+
     private lateinit var fusedClient: FusedLocationProviderClient
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         ReminderDeliveryEngine.ensureChannels(this)
         fusedClient = LocationServices.getFusedLocationProviderClient(this)
+        activeInstance = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopProbe(this, fusedClient)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopProbe(this, fusedClient)
+                if (!isProductionRunning(this)) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_STOP_PROD -> {
+                stopProductionInternal(this, fusedClient)
+                if (!isRunning(this)) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_START_PROD -> {
+                synchronized(stateLock) {
+                    prefs(this).edit()
+                        .putBoolean(KEY_PROD_ACTIVE, true)
+                        .putLong(KEY_PROD_INTERVAL_MS, DEFAULT_INITIAL_INTERVAL_MS)
+                        .apply()
+                }
+                startForegroundCompat(buildNotification("Yui · Adaptive proximity active", "Watching nearby task places"))
+                requestPendingIntentUpdates(
+                    context = this,
+                    client = fusedClient,
+                    intervalMs = DEFAULT_INITIAL_INTERVAL_MS,
+                    priority = Priority.PRIORITY_HIGH_ACCURACY
+                )
+                DeliveryLogStore.updateProximityStatus("Adaptive tracking active (production)")
+                return START_STICKY
+            }
         }
 
+        // Default: M0 probe mode
         val initialTarget = if (intent?.hasExtra(EXTRA_LAT) == true && intent.hasExtra(EXTRA_LNG)) {
             GeoPoint(
                 intent.getDoubleExtra(EXTRA_LAT, 0.0),
@@ -62,8 +118,8 @@ class AdaptiveProximityService : Service() {
         }
 
         synchronized(stateLock) {
-            val prefs = prefs(this)
-            prefs.edit().apply {
+            val p = prefs(this)
+            p.edit().apply {
                 putBoolean(KEY_ACTIVE, true)
                 putLong(KEY_INTERVAL_MS, DEFAULT_INITIAL_INTERVAL_MS)
                 remove(KEY_LAST_BAND)
@@ -78,7 +134,7 @@ class AdaptiveProximityService : Service() {
             }.apply()
         }
 
-        startForegroundCompat(buildNotification("Adaptive proximity probe active (PendingIntent)"))
+        startForegroundCompat(buildNotification("LBR · M0 Proximity Probe", "Adaptive proximity probe active (PendingIntent)"))
         requestPendingIntentUpdates(
             context = this,
             client = fusedClient,
@@ -90,11 +146,128 @@ class AdaptiveProximityService : Service() {
     }
 
     override fun onDestroy() {
-        // Keep active flag cleared only on explicit ACTION_STOP so unexpected recreation doesn't lose state
+        if (activeInstance === this) activeInstance = null
+        scope.cancel()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun handleProductionLocation(loc: Location) {
+        scope.launch {
+            if (!isProductionRunning(this@AdaptiveProximityService)) return@launch
+            val settings = settingsStore.settings.first()
+            if (!settings.adaptiveTrackingEnabled) {
+                stopProductionInternal(this@AdaptiveProximityService, fusedClient)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return@launch
+            }
+
+            val here = GeoPoint(loc.latitude, loc.longitude)
+            val speedMps = if (settings.speedAwareLeadEnabled) loc.speed.toDouble().coerceAtLeast(0.0) else 0.0
+            val allPlaces = placeDao.getAllPlacesOnce()
+
+            // Refresh anchor occupancy from live fix
+            allPlaces.filter { it.isHomeAnchor || it.isWorkAnchor }.forEach { anchor ->
+                val dist = AdaptiveProximityEngine.distanceMeters(here, GeoPoint(anchor.lat, anchor.lng))
+                val inside = dist <= maxOf(150, anchor.innerRadiusM)
+                if (anchor.isHomeAnchor) anchorStateStore.insideHome = inside
+                if (anchor.isWorkAnchor) anchorStateStore.insideWork = inside
+            }
+
+            val activePlaceIds = repository.resolveActiveTaskPlaceIds()
+            val activePlaces = allPlaces.filter { it.id in activePlaceIds && !it.isMuted }
+            if (activePlaces.isEmpty() || anchorStateStore.insideAnyAnchor) {
+                stopProductionInternal(this@AdaptiveProximityService, fusedClient)
+                if (!isRunning(this@AdaptiveProximityService)) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return@launch
+            }
+
+            // Check stationary > 3 min
+            val stationaryMs = System.currentTimeMillis() - anchorStateStore.lastMotionChangedMs
+            if (!anchorStateStore.isMoving && anchorStateStore.lastMotionChangedMs > 0L && stationaryMs > 180_000L) {
+                stopProductionInternal(this@AdaptiveProximityService, fusedClient)
+                if (!isRunning(this@AdaptiveProximityService)) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return@launch
+            }
+
+            var nearestDist = Double.MAX_VALUE
+            var bestInterval = 60_000L
+            var bestBand = ProximityBand.PASSIVE_FAR
+
+            for (place in activePlaces) {
+                val eval = AdaptiveProximityEngine.evaluate(
+                    current = here,
+                    target = GeoPoint(place.lat, place.lng),
+                    baseOuterMeters = place.outerRadiusM.toDouble(),
+                    innerMeters = place.innerRadiusM.toDouble(),
+                    speedMps = speedMps
+                )
+                if (eval.distanceMeters < nearestDist) {
+                    nearestDist = eval.distanceMeters
+                    bestBand = eval.band
+                    bestInterval = eval.suggestedUpdateIntervalMs ?: 60_000L
+                }
+
+                val prevBand = synchronized(stateLock) {
+                    prefs(this@AdaptiveProximityService).getString("prod_band_${place.id}", null)
+                        ?.let { runCatching { ProximityBand.valueOf(it) }.getOrNull() }
+                }
+                synchronized(stateLock) {
+                    prefs(this@AdaptiveProximityService).edit()
+                        .putString("prod_band_${place.id}", eval.band.name)
+                        .apply()
+                }
+
+                if (prevBand != eval.band) {
+                    when {
+                        eval.band == ProximityBand.INNER_RING ->
+                            orchestrator.onGeofenceEvent(place.id, RingTriggerEvent.INNER_ENTER)
+                        eval.band == ProximityBand.OUTER_RING ->
+                            orchestrator.onGeofenceEvent(place.id, RingTriggerEvent.OUTER_ENTER)
+                        (prevBand == ProximityBand.OUTER_RING || prevBand == ProximityBand.INNER_RING) &&
+                            eval.band != ProximityBand.OUTER_RING && eval.band != ProximityBand.INNER_RING ->
+                            orchestrator.onGeofenceEvent(place.id, RingTriggerEvent.OUTER_EXIT)
+                    }
+                }
+            }
+
+            DeliveryLogStore.updateProximityStatus(
+                "${settings.identity.companionName} watching ${activePlaces.size} place(s) · nearest ${nearestDist.roundToInt()} m (${bestBand.name})"
+            )
+
+            if (nearestDist > AdaptiveProximityEngine.FAR_THRESHOLD_METERS) {
+                stopProductionInternal(this@AdaptiveProximityService, fusedClient)
+                if (!isRunning(this@AdaptiveProximityService)) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return@launch
+            }
+
+            val stored = synchronized(stateLock) {
+                prefs(this@AdaptiveProximityService).getLong(KEY_PROD_INTERVAL_MS, DEFAULT_INITIAL_INTERVAL_MS)
+            }
+            if (bestInterval != stored) {
+                synchronized(stateLock) {
+                    prefs(this@AdaptiveProximityService).edit().putLong(KEY_PROD_INTERVAL_MS, bestInterval).apply()
+                }
+                val priority = when (bestBand) {
+                    ProximityBand.INNER_RING, ProximityBand.OUTER_RING, ProximityBand.HIGH_ACCURACY_NEAR ->
+                        Priority.PRIORITY_HIGH_ACCURACY
+                    else -> Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                }
+                requestPendingIntentUpdates(this@AdaptiveProximityService, fusedClient, bestInterval, priority)
+            }
+        }
+    }
 
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -108,10 +281,10 @@ class AdaptiveProximityService : Service() {
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(title: String, text: String): Notification {
         return NotificationCompat.Builder(this, ReminderDeliveryEngine.CHANNEL_SERVICES)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("LBR · M0 Proximity Probe")
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
@@ -125,6 +298,8 @@ class AdaptiveProximityService : Service() {
 
         private const val PREFS_NAME = "lbr_m0_probe"
         private const val KEY_ACTIVE = "active"
+        private const val KEY_PROD_ACTIVE = "prod_active"
+        private const val KEY_PROD_INTERVAL_MS = "prod_interval_ms"
         private const val KEY_TARGET_LAT_BITS = "target_lat_bits"
         private const val KEY_TARGET_LNG_BITS = "target_lng_bits"
         private const val KEY_INTERVAL_MS = "current_interval_ms"
@@ -132,16 +307,23 @@ class AdaptiveProximityService : Service() {
         private const val KEY_LAST_LOGGED_AT_MS = "last_logged_at_ms"
 
         const val ACTION_STOP = "com.lbr.app.PROXIMITY_STOP"
+        const val ACTION_START_PROD = "com.lbr.app.PROXIMITY_START_PROD"
+        const val ACTION_STOP_PROD = "com.lbr.app.PROXIMITY_STOP_PROD"
         private const val EXTRA_LAT = "extra_lat"
         private const val EXTRA_LNG = "extra_lng"
 
         private val stateLock = Any()
+        @Volatile private var activeInstance: AdaptiveProximityService? = null
 
         private fun prefs(context: Context) =
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         fun isRunning(context: Context): Boolean = synchronized(stateLock) {
             prefs(context).getBoolean(KEY_ACTIVE, false)
+        }
+
+        fun isProductionRunning(context: Context): Boolean = synchronized(stateLock) {
+            prefs(context).getBoolean(KEY_PROD_ACTIVE, false)
         }
 
         private fun locationPendingIntent(context: Context): PendingIntent {
@@ -155,7 +337,6 @@ class AdaptiveProximityService : Service() {
         }
 
         private fun stopProbe(context: Context, client: FusedLocationProviderClient) {
-            runCatching { client.removeLocationUpdates(locationPendingIntent(context)) }
             synchronized(stateLock) {
                 prefs(context).edit()
                     .putBoolean(KEY_ACTIVE, false)
@@ -163,7 +344,20 @@ class AdaptiveProximityService : Service() {
                     .putLong(KEY_LAST_LOGGED_AT_MS, 0L)
                     .apply()
             }
-            DeliveryLogStore.updateProximityStatus("Idle (passive)")
+            if (!isProductionRunning(context)) {
+                runCatching { client.removeLocationUpdates(locationPendingIntent(context)) }
+                DeliveryLogStore.updateProximityStatus("Idle (passive)")
+            }
+        }
+
+        private fun stopProductionInternal(context: Context, client: FusedLocationProviderClient) {
+            synchronized(stateLock) {
+                prefs(context).edit().putBoolean(KEY_PROD_ACTIVE, false).apply()
+            }
+            if (!isRunning(context)) {
+                runCatching { client.removeLocationUpdates(locationPendingIntent(context)) }
+                DeliveryLogStore.updateProximityStatus("Idle (passive geofences)")
+            }
         }
 
         @SuppressLint("MissingPermission")
@@ -182,12 +376,17 @@ class AdaptiveProximityService : Service() {
                     .build()
                 client.requestLocationUpdates(request, locationPendingIntent(context))
             }.onFailure { err ->
-                DeliveryLogStore.updateProximityStatus("Probe failed: ${err.message}")
+                DeliveryLogStore.updateProximityStatus("Tracking failed: ${err.message}")
             }
         }
 
         fun onPendingIntentLocation(context: Context, loc: Location, batchSize: Int) {
             val appCtx = context.applicationContext
+            if (isProductionRunning(appCtx)) {
+                activeInstance?.handleProductionLocation(loc)
+            }
+            if (!isRunning(appCtx)) return
+
             val nowMs = System.currentTimeMillis()
             val fixAgeMs = (nowMs - loc.time).coerceAtLeast(0L)
             val current = GeoPoint(loc.latitude, loc.longitude)
@@ -266,14 +465,13 @@ class AdaptiveProximityService : Service() {
                 )
             }
 
-            // Edge-triggered ring-crossing test alert
             if (previousBand != null && previousBand != eval.band &&
                 (eval.band == ProximityBand.OUTER_RING || eval.band == ProximityBand.INNER_RING)
             ) {
                 ReminderDeliveryEngine.postActionableReminder(
                     context = appCtx,
                     notificationId = 1003,
-                    companionName = "Yui",
+                    companionName = CompanionIdentity.DEFAULT_COMPANION_NAME,
                     placeName = "Test Pin (${eval.distanceMeters.roundToInt()} m)",
                     message = "Entered ${eval.band} at ${"%.0f".format(speedKmh)} km/h (fixAge=${decision.fixAgeSec}s)"
                 )
@@ -314,14 +512,28 @@ class AdaptiveProximityService : Service() {
                     putExtra(EXTRA_LNG, it.longitude)
                 }
             }
-            context.startForegroundService(intent)
+            runCatching { context.startForegroundService(intent) }
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, AdaptiveProximityService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
+        }
+
+        fun startProduction(context: Context) {
+            val intent = Intent(context, AdaptiveProximityService::class.java).apply {
+                action = ACTION_START_PROD
+            }
+            runCatching { context.startForegroundService(intent) }
+        }
+
+        fun stopProduction(context: Context) {
+            val intent = Intent(context, AdaptiveProximityService::class.java).apply {
+                action = ACTION_STOP_PROD
+            }
+            runCatching { context.startService(intent) }
         }
     }
 }

@@ -7,11 +7,13 @@ import android.os.Build
 
 data class HeadsetStatus(
     val connected: Boolean,
-    val deviceNames: List<String>
+    val deviceNames: List<String>,
+    val isBluetooth: Boolean = false
 )
 
 /**
- * Detects connected Bluetooth TWS / LE Audio / wired headsets for safe private routing.
+ * Detects any connected Bluetooth audio device (TWS, headphones, car audio, BT speaker, LE Audio)
+ * or wired/USB headset for private audio routing.
  */
 class BluetoothAudioMonitor(context: Context) {
 
@@ -19,19 +21,33 @@ class BluetoothAudioMonitor(context: Context) {
 
     fun currentHeadsetStatus(): HeadsetStatus {
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val headsets = outputs.filter { info ->
-            when (info.type) {
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_USB_HEADSET -> true
-                else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    (info.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                        info.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
-            }
+        val btTypes = mutableSetOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            btTypes.add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+            btTypes.add(AudioDeviceInfo.TYPE_BLE_SPEAKER)
         }
-        val names = headsets.map { it.productName?.toString().orEmpty().ifBlank { "Headset" } }.distinct()
-        return HeadsetStatus(connected = headsets.isNotEmpty(), deviceNames = names)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            btTypes.add(AudioDeviceInfo.TYPE_BLE_BROADCAST)
+        }
+        val wiredTypes = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET
+        )
+        val matched = outputs.filter { info -> info.type in btTypes || info.type in wiredTypes }
+        val hasBluetooth = matched.any { it.type in btTypes }
+        val names = matched.map { info ->
+            info.productName?.toString().orEmpty().ifBlank {
+                if (info.type in btTypes) "Bluetooth Audio" else "Headset"
+            }
+        }.distinct()
+        return HeadsetStatus(
+            connected = matched.isNotEmpty(),
+            deviceNames = names,
+            isBluetooth = hasBluetooth
+        )
     }
 }

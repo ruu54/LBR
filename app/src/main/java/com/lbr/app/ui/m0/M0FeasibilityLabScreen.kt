@@ -109,8 +109,8 @@ fun M0FeasibilityLabScreen() {
     var refreshTick by remember { mutableIntStateOf(0) }
     var probeActive by remember { mutableStateOf(AdaptiveProximityService.isRunning(context)) }
     var apiKey by remember { mutableStateOf("") }
-    var brainModel by remember { mutableStateOf("gemini-3.5-flash-lite") }
-    var ttsModel by remember { mutableStateOf("gemini-3.8-flash-lite-tts") }
+    var brainModel by remember { mutableStateOf("gemini-3.8-flash") }
+    var ttsModel by remember { mutableStateOf("gemini-3.8-flash-tts") }
     var liveModel by remember { mutableStateOf("gemini-live-1") }
     var sampleLang by remember { mutableStateOf("MIXED") } // EN | ID | MIXED
     var aiBusy by remember { mutableStateOf(false) }

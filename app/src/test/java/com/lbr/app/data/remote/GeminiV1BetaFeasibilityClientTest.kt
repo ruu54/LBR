@@ -82,7 +82,27 @@ class GeminiV1BetaFeasibilityClientTest {
         val recorded = server.takeRequest()
         assertEquals("/v1beta/interactions", recorded.path)
         assertEquals("test-key", recorded.getHeader("x-goog-api-key"))
-        assertTrue(recorded.body.readUtf8().contains("custom-brain-model"))
+        val sentBody = recorded.body.readUtf8()
+        assertTrue(sentBody.contains("custom-brain-model"))
+        assertTrue("Expected thinking_level=low for non-lite model: $sentBody", sentBody.contains(""""thinking_level":"low""""))
+        assertTrue("Expected max_output_tokens=512: $sentBody", sentBody.contains(""""max_output_tokens":512"""))
+    }
+
+    @Test
+    fun generateReminderScript_omitsThinkingLevelForLiteModel() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"steps":[{"type":"model_output","content":[{"type":"text","text":"{\"spoken_text\":\"Hi\",\"style\":\"warm\"}"}]}]}"""
+            )
+        )
+        val payload = ReminderPolicyEngine.buildPromptPayload(
+            PromptInput(CompanionIdentity(), "Superindo", TriggerType.ENTER, "Soap", listOf("soap")),
+            PrivacyMode.AI_MINIMAL
+        )!!
+        val res = client.generateReminderScript(payload, testConfig().copy(brainModel = "gemini-3.5-flash-lite"))
+        assertTrue(res.isSuccess)
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue("Lite model should omit thinking_level: $body", !body.contains("thinking_level"))
     }
 
     @Test

@@ -1,5 +1,9 @@
 package com.lbr.app.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -36,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,9 +57,11 @@ import com.lbr.app.domain.model.CompanionSettings
 import com.lbr.app.domain.model.PrivacyMode
 import com.lbr.app.domain.model.ReminderIntensity
 import com.lbr.app.domain.model.TtsTier
+import com.lbr.app.domain.model.VoiceOutputMode
 import com.lbr.app.ui.components.CompanionAvatar
 import com.lbr.app.ui.theme.LbrColors
 import com.lbr.app.ui.theme.LocalLbrPalette
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,21 +71,24 @@ fun SettingsScreen(
     hasMapsKey: Boolean,
     healthAllGood: Boolean,
     onUpdateSettings: ((CompanionSettings) -> CompanionSettings) -> Unit,
-    onPickAvatarUri: (android.net.Uri) -> Unit,
+    onSetVoiceOutputMode: (VoiceOutputMode) -> Unit,
+    onPickAvatarUri: (Uri) -> Unit,
     onRemoveAvatar: () -> Unit,
     onSaveGeminiKey: (String) -> Unit,
     onClearGeminiKey: () -> Unit,
+    onTestGeminiKey: () -> Unit,
     onSaveMapsKey: (String) -> Unit,
     onClearMapsKey: () -> Unit,
     onOpenReminderHealth: () -> Unit,
     onOpenM0Lab: () -> Unit,
-    onExportJson: () -> String,
+    onExportJson: suspend () -> String,
     onResetOnboarding: () -> Unit,
     onDeleteAllData: () -> Unit
 ) {
     val palette = LocalLbrPalette.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     var geminiDraft by remember { mutableStateOf("") }
     var mapsDraft by remember { mutableStateOf("") }
@@ -120,7 +130,7 @@ fun SettingsScreen(
 
         item {
             Text("Settings", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("LBR M1 · 0.2.0-m1", color = palette.textMuted, fontSize = 12.sp)
+            Text("LBR v1.0.0 · Full App", color = palette.textMuted, fontSize = 12.sp)
         }
 
         // Group 1: Reminder Health & Diagnostics
@@ -153,12 +163,12 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     border = BorderStroke(1.dp, palette.border)
                 ) {
-                    Text("Open M0 Feasibility Lab (Live AI & GPS Probes)", fontSize = 12.sp, color = palette.textPrimary)
+                    Text("Open M0 Feasibility Lab (Live Probes)", fontSize = 12.sp, color = palette.textPrimary)
                 }
             }
         }
 
-        // Group 2: AI, Voice & Companion (includes Profile Picture!)
+        // Group 2: AI, Voice & Companion
         item {
             SettingsCard("2 · AI, VOICE & COMPANION") {
                 Row(
@@ -177,26 +187,16 @@ fun SettingsScreen(
                         }
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Profile Picture",
-                            color = palette.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Text("Profile Picture", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 border = BorderStroke(1.dp, palette.accent)
-                            ) {
-                                Text("Change Photo", fontSize = 12.sp, color = palette.accent)
-                            }
+                            ) { Text("Change Photo", fontSize = 12.sp, color = palette.accent) }
                             if (!settings.identity.companionAvatarPath.isNullOrBlank()) {
-                                OutlinedButton(
-                                    onClick = onRemoveAvatar,
-                                    border = BorderStroke(1.dp, palette.border)
-                                ) {
+                                OutlinedButton(onClick = onRemoveAvatar, border = BorderStroke(1.dp, palette.border)) {
                                     Text("Remove", fontSize = 12.sp, color = palette.textMuted)
                                 }
                             }
@@ -225,6 +225,32 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = settings.identity.customPersonaPrompt,
+                    onValueChange = { v -> onUpdateSettings { it.copy(identity = it.identity.copy(customPersonaPrompt = v.take(500))) } },
+                    label = { Text("Custom Persona Prompt (optional)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Language Mode", color = palette.textMuted, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Mixed Indonesian-English", "Bahasa Indonesia", "English only").forEach { lang ->
+                        FilterChip(
+                            selected = settings.identity.languageMode == lang,
+                            onClick = { onUpdateSettings { it.copy(identity = it.identity.copy(languageMode = lang)) } },
+                            label = { Text(lang, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                Text("Care Nudge Frequency", color = palette.textMuted, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Off", "Gentle", "Active").forEach { freq ->
+                        FilterChip(
+                            selected = settings.careNudgeFrequency.equals(freq, ignoreCase = true),
+                            onClick = { onUpdateSettings { it.copy(careNudgeFrequency = freq) } },
+                            label = { Text(freq, fontSize = 12.sp) }
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Accent", color = palette.textMuted, fontSize = 12.sp)
                     LbrColors.AccentSwatches.forEach { (_, hex) ->
@@ -246,20 +272,85 @@ fun SettingsScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
                         TtsTier.SYSTEM to "Tier 1 System",
-                        TtsTier.OFFLINE_SUPERTONIC to "Tier 2 Supertonic",
+                        TtsTier.OFFLINE_SUPERTONIC to "Tier 2 Supertonic (Coming Soon)",
                         TtsTier.GEMINI_AI to "Tier 3 Gemini AI"
                     ).forEach { (tier, label) ->
                         FilterChip(
                             selected = settings.ttsTier == tier,
                             onClick = { onUpdateSettings { it.copy(ttsTier = tier) } },
-                            label = { Text(label, fontSize = 12.sp) }
+                            label = { Text(label, fontSize = 11.sp) }
                         )
                     }
                 }
+                if (settings.ttsTier == TtsTier.OFFLINE_SUPERTONIC) {
+                    Text(
+                        "Supertonic 3 ONNX offline voice pack is coming soon; falls back to System TTS for now.",
+                        color = palette.warning,
+                        fontSize = 11.sp
+                    )
+                }
+
+                // Editable Gemini Model Pickers
+                Text("Gemini Models (editable)", color = palette.textMuted, fontSize = 12.sp)
+                OutlinedTextField(
+                    value = settings.brainModel,
+                    onValueChange = { v -> onUpdateSettings { it.copy(brainModel = v.trim()) } },
+                    label = { Text("Brain model") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("gemini-3.8-flash", "gemini-helium", "gemini-3.5-flash-lite").forEach { m ->
+                        FilterChip(
+                            selected = settings.brainModel == m,
+                            onClick = { onUpdateSettings { it.copy(brainModel = m) } },
+                            label = { Text(m, fontSize = 10.sp) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = settings.ttsModel,
+                    onValueChange = { v -> onUpdateSettings { it.copy(ttsModel = v.trim()) } },
+                    label = { Text("TTS model") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts").forEach { m ->
+                        FilterChip(
+                            selected = settings.ttsModel == m,
+                            onClick = { onUpdateSettings { it.copy(ttsModel = m) } },
+                            label = { Text(m, fontSize = 10.sp) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = settings.ttsVoiceName,
+                        onValueChange = { v -> onUpdateSettings { it.copy(ttsVoiceName = v.trim()) } },
+                        label = { Text("TTS voice") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = settings.liveVoiceName,
+                        onValueChange = { v -> onUpdateSettings { it.copy(liveVoiceName = v.trim()) } },
+                        label = { Text("Live voice") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = settings.liveModel,
+                    onValueChange = { v -> onUpdateSettings { it.copy(liveModel = v.trim()) } },
+                    label = { Text("Live assistant model") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
-        // Group 3: API & Sync (Tink + Android Keystore)
+        // Group 3: API & Sync
         item {
             SettingsCard("3 · API & SYNC (KEYSTORE ENCRYPTED)") {
                 Text(
@@ -275,7 +366,7 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         enabled = geminiDraft.isNotBlank(),
                         onClick = {
@@ -285,6 +376,9 @@ fun SettingsScreen(
                         border = BorderStroke(1.dp, palette.accent)
                     ) { Text("Save Key", fontSize = 12.sp, color = palette.accent) }
                     if (hasGeminiKey) {
+                        OutlinedButton(onClick = onTestGeminiKey, border = BorderStroke(1.dp, palette.healthy)) {
+                            Text("Test Gemini", fontSize = 12.sp, color = palette.healthy)
+                        }
                         OutlinedButton(onClick = onClearGeminiKey, border = BorderStroke(1.dp, palette.border)) {
                             Text("Remove", fontSize = 12.sp, color = palette.care)
                         }
@@ -292,14 +386,14 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    if (hasMapsKey) "Maps/Places Key: Saved (encrypted)" else "Maps/Places Key: Optional (M2)",
+                    if (hasMapsKey) "Maps/Places Key: Saved (optional — OSM map active)" else "Maps/Places Key: Optional (app uses OpenStreetMap)",
                     color = if (hasMapsKey) palette.healthy else palette.textMuted,
                     fontSize = 12.sp
                 )
                 OutlinedTextField(
                     value = mapsDraft,
                     onValueChange = { mapsDraft = it },
-                    label = { Text("Set/replace Maps API key") },
+                    label = { Text("Set/replace Maps API key (optional)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -319,10 +413,18 @@ fun SettingsScreen(
                         }
                     }
                 }
-                ToggleRow("Google Tasks Sync (M6)", "1-way push via persistent sync_outbox", settings.googleTasksSyncEnabled) { v ->
+                ToggleRow(
+                    "Google Tasks Sync (Deferred)",
+                    "Needs OAuth client setup before cloud push activates",
+                    settings.googleTasksSyncEnabled
+                ) { v ->
                     onUpdateSettings { it.copy(googleTasksSyncEnabled = v) }
                 }
-                ToggleRow("Unified Firebase Memory Hub (Future)", "Sync memory across LBR & other AIs", settings.cloudMemorySyncEnabled) { v ->
+                ToggleRow(
+                    "Unified Firebase Memory Hub (Future)",
+                    "Sync memory across LBR & other AIs (adapter ready)",
+                    settings.cloudMemorySyncEnabled
+                ) { v ->
                     onUpdateSettings { it.copy(cloudMemorySyncEnabled = v) }
                 }
             }
@@ -354,29 +456,62 @@ fun SettingsScreen(
                 ToggleRow("Outer-Ring Exit Warning", "Remind if leaving with unchecked items", settings.exitWarningEnabled) { v ->
                     onUpdateSettings { it.copy(exitWarningEnabled = v) }
                 }
-                ToggleRow("Leaving Soon Mode", "Early Home departure cue (Wi-Fi/BT/motion)", settings.leavingSoonEnabled) { v ->
+                ToggleRow("Leaving Soon Mode", "Early Home departure cue", settings.leavingSoonEnabled) { v ->
                     onUpdateSettings { it.copy(leavingSoonEnabled = v) }
                 }
-                ToggleRow("Adaptive Proximity Tracking", "PendingIntent non-batched location tracking", settings.adaptiveTrackingEnabled) { v ->
+                ToggleRow("Adaptive Proximity Tracking", "AND-gated PendingIntent location tracking", settings.adaptiveTrackingEnabled) { v ->
                     onUpdateSettings { it.copy(adaptiveTrackingEnabled = v) }
                 }
             }
         }
 
-        // Group 5: Delivery & Audio
+        // Group 5: Delivery & Audio (3-Way Voice Output Mode!)
         item {
             SettingsCard("5 · DELIVERY & AUDIO") {
-                ToggleRow("TWS-Only Private Voice", "Immediate abort on Bluetooth disconnect", settings.twsOnlyVoice) { v ->
-                    onUpdateSettings { it.copy(twsOnlyVoice = v) }
+                Text("Voice TTS Output", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "Choose Bluetooth-only (any BT audio, not strictly TWS), Bluetooth + phone speaker, or turn voice notifications off.",
+                    color = palette.textMuted,
+                    fontSize = 11.sp
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        VoiceOutputMode.BLUETOOTH_ONLY to "Bluetooth Only",
+                        VoiceOutputMode.BLUETOOTH_AND_SPEAKER to "Bluetooth + Speaker",
+                        VoiceOutputMode.OFF to "Off"
+                    ).forEach { (mode, label) ->
+                        FilterChip(
+                            selected = settings.voiceOutputMode == mode,
+                            onClick = { onSetVoiceOutputMode(mode) },
+                            label = { Text(label, fontSize = 12.sp) }
+                        )
+                    }
                 }
-                ToggleRow("Audio Ducking", "Lower music gently during reminders", settings.audioDuckingEnabled) { v ->
+                ToggleRow("Audio Ducking", "Lower music gently during spoken reminders", settings.audioDuckingEnabled) { v ->
                     onUpdateSettings { it.copy(audioDuckingEnabled = v) }
                 }
                 ToggleRow("Lock-Screen Redaction", "Hide checklist contents while locked", settings.lockscreenRedaction) { v ->
                     onUpdateSettings { it.copy(lockscreenRedaction = v) }
                 }
-                ToggleRow("Phone Speaker Opt-In", "Allow speaking without earbuds", settings.speakerFallbackOptIn) { v ->
-                    onUpdateSettings { it.copy(speakerFallbackOptIn = v) }
+                ToggleRow("Full-Screen Pop-Up", "Open checklist sheet on arrival when allowed", settings.fullScreenPopupEnabled) { v ->
+                    onUpdateSettings { it.copy(fullScreenPopupEnabled = v) }
+                    if (v && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            })
+                        }
+                    }
+                }
+                ToggleRow("Floating Overlay Card", "Show compact card over unlocked apps", settings.overlayEnabled) { v ->
+                    onUpdateSettings { it.copy(overlayEnabled = v) }
+                    if (v && !Settings.canDrawOverlays(context)) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -403,11 +538,17 @@ fun SettingsScreen(
                 ToggleRow("Share Memory Notes with AI", "Include saved facts & preferences", settings.shareHabitsWithAi) { v ->
                     onUpdateSettings { it.copy(shareHabitsWithAi = v) }
                 }
+                ToggleRow("Share Spoken History with AI", "Avoid repeating recent lines", settings.shareSpokenHistoryWithAi) { v ->
+                    onUpdateSettings { it.copy(shareSpokenHistoryWithAi = v) }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(onExportJson()))
-                            Toast.makeText(context, "JSON summary copied", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                val json = onExportJson()
+                                clipboard.setText(AnnotatedString(json))
+                                Toast.makeText(context, "Full JSON backup copied", Toast.LENGTH_SHORT).show()
+                            }
                         },
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, palette.border)

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lbr.app.data.local.db.HabitNoteEntity
+import com.lbr.app.data.local.db.RoutineEventEntity
 import com.lbr.app.data.local.db.TriggerMemoryLogEntity
 import com.lbr.app.domain.model.CompanionSettings
 import com.lbr.app.domain.model.MemoryType
@@ -48,6 +49,7 @@ fun MemoryRoutineScreen(
     settings: CompanionSettings,
     habitNotes: List<HabitNoteEntity>,
     spokenLogs: List<TriggerMemoryLogEntity>,
+    routineEvents: List<RoutineEventEntity> = emptyList(),
     syncProviderName: String,
     onToggleRoutineLearning: (Boolean) -> Unit,
     onAddHabitNote: (String, MemoryType) -> Unit,
@@ -253,6 +255,42 @@ fun MemoryRoutineScreen(
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(log.eventType, color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         Text(log.spokenText, color = palette.textPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("LEARNED ROUTINE EVENTS (${routineEvents.size})", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        if (routineEvents.isEmpty()) {
+            item {
+                Text(
+                    "Home/Work transitions will appear here once you pin anchors and move around.",
+                    color = palette.textMuted,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            items(routineEvents.take(15), key = { it.id }) { ev ->
+                val hh = ev.minuteOfDay / 60
+                val mm = ev.minuteOfDay % 60
+                val timeStr = "%02d:%02d".format(hh, mm)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = palette.surface),
+                    border = BorderStroke(1.dp, palette.border),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("${ev.anchorType} · ${ev.transition}", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(timeStr, color = palette.textMuted, fontSize = 12.sp)
                     }
                 }
             }

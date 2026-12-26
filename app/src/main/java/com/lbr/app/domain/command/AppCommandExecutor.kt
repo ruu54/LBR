@@ -5,12 +5,13 @@ import com.lbr.app.domain.model.CompanionSettings
 import com.lbr.app.domain.model.PrivacyMode
 import com.lbr.app.domain.model.ReminderIntensity
 import com.lbr.app.domain.model.TtsTier
+import com.lbr.app.domain.model.VoiceOutputMode
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Shared typed command layer used by both the Settings UI and (in M5) Gemini Live
+ * Shared typed command layer used by both the Settings UI and Gemini Live
  * function calling. Never grants access to API keys or raw location history.
  */
 sealed interface AppCommand {
@@ -43,6 +44,8 @@ sealed interface AppCommand {
     ) : AppCommand
 
     data class SetTtsTier(val tier: TtsTier) : AppCommand
+
+    data class SetVoiceOutputMode(val mode: VoiceOutputMode) : AppCommand
 
     data object GetSettingsSnapshot : AppCommand
 }
@@ -141,10 +144,26 @@ class AppCommandExecutor @Inject constructor(
                         "exit_warning" -> s.copy(exitWarningEnabled = command.enabled)
                         "leaving_soon" -> s.copy(leavingSoonEnabled = command.enabled)
                         "adaptive_tracking" -> s.copy(adaptiveTrackingEnabled = command.enabled)
-                        "tws_only_voice" -> s.copy(twsOnlyVoice = command.enabled)
+                        "tws_only_voice" -> {
+                            val nextMode = if (command.enabled) VoiceOutputMode.BLUETOOTH_ONLY else VoiceOutputMode.BLUETOOTH_AND_SPEAKER
+                            s.copy(
+                                voiceOutputMode = nextMode,
+                                twsOnlyVoice = nextMode == VoiceOutputMode.BLUETOOTH_ONLY,
+                                speakerFallbackOptIn = nextMode == VoiceOutputMode.BLUETOOTH_AND_SPEAKER
+                            )
+                        }
                         "audio_ducking" -> s.copy(audioDuckingEnabled = command.enabled)
                         "lockscreen_redaction" -> s.copy(lockscreenRedaction = command.enabled)
-                        "speaker_fallback" -> s.copy(speakerFallbackOptIn = command.enabled)
+                        "speaker_fallback" -> {
+                            val nextMode = if (command.enabled) VoiceOutputMode.BLUETOOTH_AND_SPEAKER else VoiceOutputMode.BLUETOOTH_ONLY
+                            s.copy(
+                                voiceOutputMode = nextMode,
+                                twsOnlyVoice = nextMode == VoiceOutputMode.BLUETOOTH_ONLY,
+                                speakerFallbackOptIn = nextMode == VoiceOutputMode.BLUETOOTH_AND_SPEAKER
+                            )
+                        }
+                        "overlay" -> s.copy(overlayEnabled = command.enabled)
+                        "fullscreen_popup" -> s.copy(fullScreenPopupEnabled = command.enabled)
                         "routine_learning" -> s.copy(routineLearningEnabled = command.enabled)
                         "dark_theme" -> s.copy(useDarkTheme = command.enabled)
                         "google_tasks_sync" -> s.copy(googleTasksSyncEnabled = command.enabled)
@@ -199,6 +218,27 @@ class AppCommandExecutor @Inject constructor(
                     snapshot = buildSnapshot(updated)
                 )
             }
+
+            is AppCommand.SetVoiceOutputMode -> {
+                settingsStore.update {
+                    it.copy(
+                        voiceOutputMode = command.mode,
+                        twsOnlyVoice = command.mode == VoiceOutputMode.BLUETOOTH_ONLY,
+                        speakerFallbackOptIn = command.mode == VoiceOutputMode.BLUETOOTH_AND_SPEAKER
+                    )
+                }
+                val updated = settingsStore.settings.first()
+                val label = when (command.mode) {
+                    VoiceOutputMode.BLUETOOTH_ONLY -> "Bluetooth only"
+                    VoiceOutputMode.BLUETOOTH_AND_SPEAKER -> "Bluetooth + phone speaker"
+                    VoiceOutputMode.OFF -> "Off"
+                }
+                CommandResult(
+                    applied = true,
+                    summary = "Voice output set to $label",
+                    snapshot = buildSnapshot(updated)
+                )
+            }
         }
     }
 
@@ -211,6 +251,7 @@ class AppCommandExecutor @Inject constructor(
         "inner_radius_m" to s.defaultInnerRadiusMeters.toString(),
         "reminder_intensity" to s.reminderIntensity.name,
         "tts_tier" to s.ttsTier.name,
+        "voice_output_mode" to s.voiceOutputMode.name,
         "privacy_mode" to s.privacyMode.name,
         "double_ring" to s.doubleRingEnabled.toString(),
         "speed_aware_lead" to s.speedAwareLeadEnabled.toString(),
@@ -239,6 +280,8 @@ class AppCommandExecutor @Inject constructor(
             "audio_ducking",
             "lockscreen_redaction",
             "speaker_fallback",
+            "overlay",
+            "fullscreen_popup",
             "routine_learning",
             "dark_theme",
             "google_tasks_sync",

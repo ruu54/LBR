@@ -10,7 +10,9 @@ import com.lbr.app.data.local.db.HabitNoteEntity
 import com.lbr.app.data.local.db.MemoryAndSyncDao
 import com.lbr.app.data.local.db.PlaceDao
 import com.lbr.app.data.local.db.PlaceEntity
+import com.lbr.app.data.local.db.PlaceTagEntity
 import com.lbr.app.data.local.db.ReminderDeliveryEntity
+import com.lbr.app.data.local.db.RoutineEventEntity
 import com.lbr.app.data.local.db.TaskDao
 import com.lbr.app.data.local.db.TaskEntity
 import com.lbr.app.data.local.db.TriggerMemoryLogEntity
@@ -18,14 +20,30 @@ import com.lbr.app.data.local.db.VisitAndDeliveryDao
 import com.lbr.app.data.local.media.AvatarImageStorage
 import com.lbr.app.data.local.prefs.SettingsStore
 import com.lbr.app.data.local.security.SecretStorage
+import com.lbr.app.data.remote.GeminiV1BetaFeasibilityClient
+import com.lbr.app.data.remote.GeocodeResult
+import com.lbr.app.data.remote.NominatimGeocoder
+import com.lbr.app.data.remote.ProviderConfig
+import com.lbr.app.data.repository.DraftReminder
+import com.lbr.app.data.repository.LbrRepository
+import com.lbr.app.data.repository.PlaceWithTags
+import com.lbr.app.data.repository.TaskWithDetails
 import com.lbr.app.domain.command.AppCommand
 import com.lbr.app.domain.command.AppCommandExecutor
 import com.lbr.app.domain.command.CommandResult
 import com.lbr.app.domain.model.CompanionSettings
 import com.lbr.app.domain.model.MemoryType
+import com.lbr.app.domain.model.PrivacyMode
+import com.lbr.app.domain.model.PromptPayload
+import com.lbr.app.domain.model.VoiceOutputMode
 import com.lbr.app.domain.sync.MemorySyncAdapter
 import com.lbr.app.engine.audio.ReminderPlaybackService
 import com.lbr.app.engine.delivery.ReminderDeliveryEngine
+import com.lbr.app.engine.geofence.ActivityRecognitionManager
+import com.lbr.app.engine.geofence.GeofenceRegistryManager
+import com.lbr.app.engine.live.GeminiLiveSessionClient
+import com.lbr.app.engine.orchestrator.ReminderTriggerOrchestrator
+import com.lbr.app.engine.tts.EscapePlanCacheWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,9 +52,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
 import java.util.UUID
 import javax.inject.Inject
 
@@ -47,10 +63,17 @@ class LbrAppViewModel @Inject constructor(
     private val secretStorage: SecretStorage,
     private val avatarStorage: AvatarImageStorage,
     private val commandExecutor: AppCommandExecutor,
+    private val repository: LbrRepository,
     private val placeDao: PlaceDao,
     private val taskDao: TaskDao,
     private val visitAndDeliveryDao: VisitAndDeliveryDao,
     private val memoryAndSyncDao: MemoryAndSyncDao,
+    private val geofenceRegistryManager: GeofenceRegistryManager,
+    private val activityRecognitionManager: ActivityRecognitionManager,
+    private val orchestrator: ReminderTriggerOrchestrator,
+    private val geocoder: NominatimGeocoder,
+    private val geminiClient: GeminiV1BetaFeasibilityClient,
+    private val okHttpClient: OkHttpClient,
     val memorySyncAdapter: MemorySyncAdapter
 ) : ViewModel() {
 
@@ -60,13 +83,19 @@ class LbrAppViewModel @Inject constructor(
         initialValue = CompanionSettings()
     )
 
-    val places: StateFlow<List<PlaceEntity>> = placeDao.observeAllPlaces().stateIn(
+    val placesWithTags: StateFlow<List<PlaceWithTags>> = repository.placesWithTags.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = emptyList()
     )
 
-    val tasks: StateFlow<List<TaskEntity>> = taskDao.observeAllTasks().stateIn(
+    val tags: StateFlow<List<PlaceTagEntity>> = repository.tags.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = emptyList()
+    )
+
+    val tasksWithDetails: StateFlow<List<TaskWithDetails>> = repository.tasksWithDetails.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = emptyList()
@@ -79,6 +108,12 @@ class LbrAppViewModel @Inject constructor(
     )
 
     val spokenLogs: StateFlow<List<TriggerMemoryLogEntity>> = memoryAndSyncDao.observeRecentSpokenLogs().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = emptyList()
+    )
+
+    val routineEvents: StateFlow<List<RoutineEventEntity>> = memoryAndSyncDao.observeRoutineEvents().stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = emptyList()
@@ -102,25 +137,52 @@ class LbrAppViewModel @Inject constructor(
     private val _hasMapsKey = MutableStateFlow(secretStorage.hasSecret(SecretStorage.KEY_MAPS_API))
     val hasMapsKey: StateFlow<Boolean> = _hasMapsKey.asStateFlow()
 
-    private val _lastCommandMessage = MutableStateFlow<String?>(null)
-    val lastCommandMessage: StateFlow<String?> = _lastCommandMessage.asStateFlow()
+    val liveSessionClient: GeminiLiveSessionClient = GeminiLiveSessionClient(
+        okHttpClient = okHttpClient,
+        commandExecutor = commandExecutor,
+        onConfirmSaveDraft = { draft -> saveDraftAndSync(draft) }
+    )
+
+    init {
+        viewModelScope.launch {
+            geofenceRegistryManager.syncGeofences()
+            activityRecognitionManager.syncTransitions()
+        }
+    }
+
+    fun getGeminiApiKey(): String? = secretStorage.getSecret(SecretStorage.KEY_GEMINI_API)
 
     fun updateSettings(transform: (CompanionSettings) -> CompanionSettings) {
         viewModelScope.launch {
+            val prevDoubleRing = settings.value.doubleRingEnabled
             settingsStore.update(transform)
+            if (settings.value.doubleRingEnabled != prevDoubleRing) {
+                geofenceRegistryManager.syncGeofences()
+            }
         }
+    }
+
+    fun setVoiceOutputMode(mode: VoiceOutputMode) {
+        executeCommand(AppCommand.SetVoiceOutputMode(mode))
     }
 
     fun executeCommand(command: AppCommand, onResult: ((CommandResult) -> Unit)? = null) {
         viewModelScope.launch {
             val res = commandExecutor.execute(command)
-            _lastCommandMessage.value = res.summary
+            if (command is AppCommand.SetRadius || command is AppCommand.SetFeatureToggle) {
+                geofenceRegistryManager.syncGeofences()
+            }
+            Toast.makeText(context, res.summary, Toast.LENGTH_SHORT).show()
             onResult?.invoke(res)
         }
     }
 
     fun completeOnboarding() {
-        updateSettings { it.copy(onboardingCompleted = true) }
+        viewModelScope.launch {
+            settingsStore.update { it.copy(onboardingCompleted = true) }
+            geofenceRegistryManager.syncGeofences()
+            activityRecognitionManager.syncTransitions()
+        }
     }
 
     fun resetOnboarding() {
@@ -149,8 +211,7 @@ class LbrAppViewModel @Inject constructor(
 
     fun removeAvatar() {
         viewModelScope.launch {
-            val currentPath = settings.value.identity.companionAvatarPath
-            avatarStorage.delete(currentPath)
+            avatarStorage.delete(settings.value.identity.companionAvatarPath)
             settingsStore.update { s ->
                 s.copy(
                     identity = s.identity.copy(
@@ -175,6 +236,32 @@ class LbrAppViewModel @Inject constructor(
         Toast.makeText(context, "Gemini API key deleted", Toast.LENGTH_SHORT).show()
     }
 
+    fun testGeminiConnection() {
+        val key = secretStorage.getSecret(SecretStorage.KEY_GEMINI_API).orEmpty()
+        if (key.isBlank()) {
+            Toast.makeText(context, "Save a Gemini API key first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val s = settings.value
+        viewModelScope.launch {
+            val payload = PromptPayload(
+                systemInstruction = "You are ${s.identity.companionName}, speaking warmly to ${s.identity.userNickname}. Respond in 1 short sentence.",
+                userPrompt = "Say a quick cheerful hi confirming you're ready.",
+                includedRoutine = false,
+                includedHabits = false,
+                includedHistory = false
+            )
+            val cfg = ProviderConfig(apiKey = key, brainModel = s.brainModel, timeoutMs = 15_000L)
+            geminiClient.generateReminderScript(payload, cfg)
+                .onSuccess { res ->
+                    Toast.makeText(context, "OK (${res.latencyMs}ms): ${res.spokenText.take(60)}", Toast.LENGTH_LONG).show()
+                }
+                .onFailure { err ->
+                    Toast.makeText(context, "Failed: ${err.message?.take(80)}", Toast.LENGTH_LONG).show()
+                }
+        }
+    }
+
     fun saveMapsKey(key: String) {
         secretStorage.putSecret(SecretStorage.KEY_MAPS_API, key)
         _hasMapsKey.value = secretStorage.hasSecret(SecretStorage.KEY_MAPS_API)
@@ -187,42 +274,132 @@ class LbrAppViewModel @Inject constructor(
         Toast.makeText(context, "Maps API key deleted", Toast.LENGTH_SHORT).show()
     }
 
-    fun pinAnchorPlace(
-        name: String,
-        lat: Double,
-        lng: Double,
-        isHome: Boolean = false,
-        isWork: Boolean = false
-    ) {
+    // Places & Tags
+    suspend fun searchPlaces(query: String): Result<List<GeocodeResult>> = geocoder.search(query)
+
+    fun savePlaceWithTags(place: PlaceEntity, tagIds: List<String>) {
         viewModelScope.launch {
-            val s = settings.value
-            val id = when {
-                isHome -> "anchor_home"
-                isWork -> "anchor_work"
-                else -> UUID.randomUUID().toString()
-            }
-            placeDao.upsertPlace(
-                PlaceEntity(
-                    id = id,
-                    name = name.trim().ifBlank { "Saved Place" },
-                    lat = lat,
-                    lng = lng,
-                    isHomeAnchor = isHome,
-                    isWorkAnchor = isWork,
-                    outerRadiusM = s.defaultOuterRadiusMeters,
-                    innerRadiusM = s.defaultInnerRadiusMeters
-                )
-            )
-            Toast.makeText(context, "Saved place: $name", Toast.LENGTH_SHORT).show()
+            repository.savePlaceWithTags(place, tagIds)
+            geofenceRegistryManager.syncGeofences()
+            Toast.makeText(context, "Saved place: ${place.name}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    fun pinAnchorPlace(name: String, lat: Double, lng: Double, isHome: Boolean = false, isWork: Boolean = false) {
+        val s = settings.value
+        val id = when {
+            isHome -> "anchor_home"
+            isWork -> "anchor_work"
+            else -> UUID.randomUUID().toString()
+        }
+        savePlaceWithTags(
+            PlaceEntity(
+                id = id,
+                name = name.trim().ifBlank { "Saved Place" },
+                lat = lat,
+                lng = lng,
+                isHomeAnchor = isHome,
+                isWorkAnchor = isWork,
+                outerRadiusM = s.defaultOuterRadiusMeters,
+                innerRadiusM = s.defaultInnerRadiusMeters
+            ),
+            emptyList()
+        )
     }
 
     fun deletePlace(placeId: String) {
         viewModelScope.launch {
-            placeDao.deletePlace(placeId)
+            repository.deletePlace(placeId)
+            geofenceRegistryManager.syncGeofences()
         }
     }
 
+    fun createTag(rawName: String) {
+        viewModelScope.launch {
+            repository.createOrGetTag(rawName)
+        }
+    }
+
+    fun deleteTag(tagId: String) {
+        viewModelScope.launch {
+            repository.deleteTag(tagId)
+            geofenceRegistryManager.syncGeofences()
+        }
+    }
+
+    // Tasks
+    fun saveTask(
+        task: TaskEntity,
+        checklist: List<Pair<String, Boolean>>,
+        placeIds: List<String>,
+        tagIds: List<String>
+    ) {
+        viewModelScope.launch {
+            val saved = repository.saveTaskWithDetails(task, checklist, placeIds, tagIds)
+            EscapePlanCacheWorker.enqueue(context, saved.id)
+            geofenceRegistryManager.syncGeofences()
+            Toast.makeText(context, "Saved: ${saved.title}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    suspend fun saveDraftAndSync(draft: DraftReminder): String {
+        val saved = repository.saveDraftReminder(draft)
+        EscapePlanCacheWorker.enqueue(context, saved.id)
+        geofenceRegistryManager.syncGeofences()
+        return "Saved reminder: ${saved.title}"
+    }
+
+    fun deleteTask(taskId: String) {
+        viewModelScope.launch {
+            repository.deleteTask(taskId)
+            geofenceRegistryManager.syncGeofences()
+            Toast.makeText(context, "Reminder deleted", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun completeTask(taskId: String, createCarryover: Boolean, targetPlaceIds: List<String>, activeDate: String?) {
+        viewModelScope.launch {
+            val outcome = repository.completeTask(
+                taskId = taskId,
+                placeId = null,
+                createCarryover = createCarryover,
+                carryoverPlaceIds = targetPlaceIds,
+                carryoverActiveDate = activeDate
+            )
+            outcome.carryoverTaskId?.let { EscapePlanCacheWorker.enqueue(context, it) }
+            geofenceRegistryManager.syncGeofences()
+            val msg = if (outcome.carryoverTaskId != null) {
+                "Done! Carried over ${outcome.uncheckedRemaining.size} item(s)"
+            } else {
+                "Task completed!"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun reopenTask(taskId: String) {
+        viewModelScope.launch {
+            repository.reopenTask(taskId)
+            geofenceRegistryManager.syncGeofences()
+        }
+    }
+
+    fun testTriggerTask(taskId: String) {
+        viewModelScope.launch {
+            orchestrator.triggerTaskNowForTest(taskId)
+            Toast.makeText(context, "Triggered reminder test!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun resyncGeofences() {
+        viewModelScope.launch {
+            geofenceRegistryManager.syncGeofences()
+            activityRecognitionManager.syncTransitions()
+            Toast.makeText(context, "Geofences re-synced", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Memory
     fun addHabitNote(content: String, memoryType: MemoryType = MemoryType.FACT) {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) return
@@ -250,37 +427,7 @@ class LbrAppViewModel @Inject constructor(
         }
     }
 
-    fun exportLocalJsonSummary(): String {
-        val s = settings.value
-        return buildJsonObject {
-            put("app", "LBR")
-            put("schema_version", 1)
-            put("companion_name", s.identity.companionName)
-            put("user_nickname", s.identity.userNickname)
-            put("vibe", s.identity.vibe)
-            put("privacy_mode", s.privacyMode.name)
-            put("reminder_intensity", s.reminderIntensity.name)
-            put("default_outer_m", s.defaultOuterRadiusMeters)
-            put("default_inner_m", s.defaultInnerRadiusMeters)
-            put("place_count", places.value.size)
-            put("task_count", tasks.value.size)
-            put(
-                "habit_notes",
-                buildJsonArray {
-                    habitNotes.value.forEach { n ->
-                        add(
-                            buildJsonObject {
-                                put("id", n.id)
-                                put("memory_type", n.memoryType)
-                                put("source_app", n.sourceApp)
-                                put("content", n.content)
-                            }
-                        )
-                    }
-                }
-            )
-        }.toString()
-    }
+    suspend fun exportLocalJsonSummary(): String = repository.exportFullJson(settings.value)
 
     fun deleteAllLocalData() {
         viewModelScope.launch {
@@ -291,6 +438,7 @@ class LbrAppViewModel @Inject constructor(
             _hasMapsKey.value = false
             taskDao.deleteAll()
             placeDao.deleteAll()
+            placeDao.deleteAllTags()
             visitAndDeliveryDao.deleteAllDeliveries()
             visitAndDeliveryDao.deleteAllVisits()
             visitAndDeliveryDao.deleteAllGeofences()
@@ -312,18 +460,54 @@ class LbrAppViewModel @Inject constructor(
             message = "Eh ${id.userNickname}, bentar lagi lewat Superindo — don't forget sabun mandi & sikat gigi ya!",
             silentBecauseVoicePlaying = false,
             redactOnLockScreen = settings.value.lockscreenRedaction,
-            avatarPath = id.companionAvatarPath
+            avatarPath = id.companionAvatarPath,
+            enableFullScreenPopup = settings.value.fullScreenPopupEnabled
         )
     }
 
     fun testVoiceWithIdentity() {
-        val id = settings.value.identity
-        ReminderPlaybackService.enqueueSpeech(
-            context = context,
-            label = "${id.companionName} Voice Test",
-            text = "Eh ${id.userNickname}, ini ${id.companionName}! Test suara lewat earbud berhasil ya.",
-            languageTag = "id-ID",
-            allowSpeaker = settings.value.speakerFallbackOptIn
-        )
+        val s = settings.value
+        val id = s.identity
+        val langTag = if (id.languageMode.contains("English only", ignoreCase = true)) "en-US" else "id-ID"
+        val modeLabel = when (s.voiceOutputMode) {
+            VoiceOutputMode.BLUETOOTH_ONLY -> "Bluetooth"
+            VoiceOutputMode.BLUETOOTH_AND_SPEAKER -> "Bluetooth atau speaker"
+            VoiceOutputMode.OFF -> "Off"
+        }
+        val text = "Eh ${id.userNickname}, ini ${id.companionName}! Test suara lewat $modeLabel berhasil ya."
+        if (s.voiceOutputMode == VoiceOutputMode.OFF) {
+            Toast.makeText(context, "Voice output is currently Off in Settings", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val key = secretStorage.getSecret(SecretStorage.KEY_GEMINI_API).orEmpty()
+        if (s.ttsTier == com.lbr.app.domain.model.TtsTier.GEMINI_AI && s.privacyMode != PrivacyMode.STRICT_OFFLINE && key.isNotBlank()) {
+            ReminderPlaybackService.enqueueGeminiStream(
+                context = context,
+                label = "${id.companionName} Voice Test",
+                text = text,
+                style = "warm, cheerful ${id.vibe}",
+                ttsModel = s.ttsModel,
+                ttsVoice = s.ttsVoiceName,
+                languageTag = langTag,
+                voiceMode = s.voiceOutputMode,
+                duckingEnabled = s.audioDuckingEnabled,
+                companionName = id.companionName
+            )
+        } else {
+            ReminderPlaybackService.enqueueSpeech(
+                context = context,
+                label = "${id.companionName} Voice Test",
+                text = text,
+                languageTag = langTag,
+                voiceMode = s.voiceOutputMode,
+                duckingEnabled = s.audioDuckingEnabled,
+                companionName = id.companionName
+            )
+        }
+    }
+
+    override fun onCleared() {
+        liveSessionClient.disconnect()
+        super.onCleared()
     }
 }

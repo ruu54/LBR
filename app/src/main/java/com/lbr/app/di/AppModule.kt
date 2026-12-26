@@ -46,6 +46,15 @@ object DatabaseModule {
 
     @Provides
     fun provideMemoryAndSyncDao(db: LbrDatabase): MemoryAndSyncDao = db.memoryAndSyncDao()
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(): okhttp3.OkHttpClient = okhttp3.OkHttpClient()
+
+    @Provides
+    @Singleton
+    fun provideGeminiClient(client: okhttp3.OkHttpClient): com.lbr.app.data.remote.GeminiV1BetaFeasibilityClient =
+        com.lbr.app.data.remote.GeminiV1BetaFeasibilityClient(client)
 }
 
 @Module

@@ -157,13 +157,24 @@ fun ReminderHealthScreen(
     onBack: () -> Unit,
     onTestReminder: () -> Unit,
     onTestVoice: () -> Unit,
+    onResyncGeofences: () -> Unit,
     onOpenM0Lab: () -> Unit
 ) {
     val palette = LocalLbrPalette.current
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     var tick by remember { mutableIntStateOf(0) }
-    val rows = remember(tick, geofences.size) { evaluateCoreHealth(context, geofences.size) }
+    val rows = remember(tick, geofences.size, settings.voiceOutputMode) {
+        evaluateCoreHealth(context, geofences.size) + DiagnosticRow(
+            title = "Voice Output Mode",
+            detail = when (settings.voiceOutputMode) {
+                com.lbr.app.domain.model.VoiceOutputMode.BLUETOOTH_ONLY -> "Bluetooth / Headset only"
+                com.lbr.app.domain.model.VoiceOutputMode.BLUETOOTH_AND_SPEAKER -> "Bluetooth + phone speaker"
+                com.lbr.app.domain.model.VoiceOutputMode.OFF -> "Off (visual notifications only)"
+            },
+            ok = true
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -286,6 +297,45 @@ fun ReminderHealthScreen(
         }
 
         item {
+            OutlinedButton(
+                onClick = onResyncGeofences,
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, palette.healthy)
+            ) {
+                Text("Re-Sync OS Geofences (${geofences.size})", fontSize = 12.sp, color = palette.healthy)
+            }
+        }
+
+        if (geofences.isNotEmpty()) {
+            item {
+                Text("REGISTERED GEOFENCES (${geofences.size})", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            items(geofences.take(12), key = { it.fenceId }) { g ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = palette.surface),
+                    border = BorderStroke(1.dp, palette.border),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("${g.ringType} · ${g.radiusM} m", color = palette.textPrimary, fontSize = 12.sp)
+                        Text(
+                            g.regStatus,
+                            color = if (g.regStatus == "ACTIVE") palette.healthy else palette.warning,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
             Text("DELIVERY HISTORY (${deliveries.size})", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
@@ -299,6 +349,9 @@ fun ReminderHealthScreen(
             }
         } else {
             items(deliveries, key = { it.id }) { d ->
+                val timeStr = remember(d.deliveredAt) {
+                    java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(d.deliveredAt))
+                }
                 Card(
                     colors = CardDefaults.cardColors(containerColor = palette.surface),
                     border = BorderStroke(1.dp, palette.border),
@@ -306,7 +359,13 @@ fun ReminderHealthScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("${d.channel} · ${d.outcome}", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "[$timeStr] ${d.channel} · ${d.outcome}${d.providerTier?.let { " · $it" }.orEmpty()}",
+                            color = palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        d.latencyMs?.let { Text("Latency: ${it}ms", color = palette.textMuted, fontSize = 11.sp) }
                         d.failureReason?.let { Text(it, color = palette.warning, fontSize = 12.sp) }
                     }
                 }

@@ -15,6 +15,7 @@ import com.lbr.app.data.local.media.AvatarImageStorage
 import com.lbr.app.domain.model.CompanionIdentity
 import com.lbr.app.domain.model.DeliveryChannel
 import com.lbr.app.domain.model.DeliveryOutcome
+import com.lbr.app.ui.popup.TaskPopupActivity
 
 /**
  * Android 14+-compliant delivery engine.
@@ -32,9 +33,14 @@ object ReminderDeliveryEngine {
     const val ACTION_NEXT_VISIT = "com.lbr.app.ACTION_NEXT_VISIT"
     const val ACTION_SKIP_TODAY = "com.lbr.app.ACTION_SKIP_TODAY"
     const val ACTION_SNOOZE = "com.lbr.app.ACTION_SNOOZE"
+    const val ACTION_REPLAY = "com.lbr.app.ACTION_REPLAY"
 
     const val EXTRA_LABEL = "extra_label"
     const val EXTRA_NOTIF_ID = "extra_notif_id"
+    const val EXTRA_TASK_ID = "extra_task_id"
+    const val EXTRA_PLACE_ID = "extra_place_id"
+    const val EXTRA_VISIT_ID = "extra_visit_id"
+    const val EXTRA_MESSAGE = "extra_message"
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -51,7 +57,7 @@ object ReminderDeliveryEngine {
                 "Silent Reminders (Voice Active)",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Visual reminder card without chime when TWS voice is speaking"
+                description = "Visual reminder card without chime when voice is speaking"
                 setSound(null, null)
                 enableVibration(true)
             },
@@ -67,7 +73,7 @@ object ReminderDeliveryEngine {
                 "Background Proximity & Voice",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Active while tracking proximity or speaking over Bluetooth"
+                description = "Active while tracking proximity or speaking reminder voice"
                 setSound(null, null)
             }
         )
@@ -91,23 +97,39 @@ object ReminderDeliveryEngine {
         message: String = "Sabun mandi & sikat gigi baru",
         silentBecauseVoicePlaying: Boolean = false,
         redactOnLockScreen: Boolean = true,
-        avatarPath: String? = null
+        avatarPath: String? = null,
+        taskId: String? = null,
+        placeId: String? = null,
+        visitId: String? = null,
+        enableFullScreenPopup: Boolean = false
     ) {
         ensureChannels(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+        val targetIntent = if (!taskId.isNullOrBlank()) {
+            Intent(context, TaskPopupActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_TASK_ID, taskId)
+                placeId?.let { putExtra(EXTRA_PLACE_ID, it) }
+                visitId?.let { putExtra(EXTRA_VISIT_ID, it) }
+                putExtra(EXTRA_MESSAGE, message)
+                putExtra(EXTRA_NOTIF_ID, notificationId)
+            }
+        } else {
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        }
+
         val openIntent = PendingIntent.getActivity(
             context,
             notificationId,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
+            targetIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val avatarBitmap = AvatarImageStorage.loadAvatarBitmap(avatarPath)
-        val personBuilder = Person.Builder()
-            .setName(companionName)
+        val personBuilder = Person.Builder().setName(companionName)
         if (avatarBitmap != null) {
             personBuilder.setIcon(IconCompat.createWithAdaptiveBitmap(avatarBitmap))
         }
@@ -140,13 +162,17 @@ object ReminderDeliveryEngine {
                 else NotificationCompat.VISIBILITY_PUBLIC
             )
             .setPublicVersion(publicFallback)
-            .addAction(0, "Done", actionPendingIntent(context, notificationId, 1, ACTION_DONE, placeName))
-            .addAction(0, "Next Visit", actionPendingIntent(context, notificationId, 2, ACTION_NEXT_VISIT, placeName))
-            .addAction(0, "Skip Today", actionPendingIntent(context, notificationId, 3, ACTION_SKIP_TODAY, placeName))
-            .addAction(0, "Snooze", actionPendingIntent(context, notificationId, 4, ACTION_SNOOZE, placeName))
+            .addAction(0, "Done", actionPendingIntent(context, notificationId, 1, ACTION_DONE, placeName, taskId, placeId, visitId, message))
+            .addAction(0, "Next Visit", actionPendingIntent(context, notificationId, 2, ACTION_NEXT_VISIT, placeName, taskId, placeId, visitId, message))
+            .addAction(0, "Skip Today", actionPendingIntent(context, notificationId, 3, ACTION_SKIP_TODAY, placeName, taskId, placeId, visitId, message))
+            .addAction(0, "Snooze", actionPendingIntent(context, notificationId, 4, ACTION_SNOOZE, placeName, taskId, placeId, visitId, message))
+        if (!taskId.isNullOrBlank()) {
+            builder.addAction(0, "Replay", actionPendingIntent(context, notificationId, 5, ACTION_REPLAY, placeName, taskId, placeId, visitId, message))
+        }
 
-        // Only attach Full-Screen Intent when explicitly granted on API 34+
-        if (canUseFullScreenIntentCompat(context)) {
+        if (enableFullScreenPopup && canUseFullScreenIntentCompat(context)) {
+            builder.setFullScreenIntent(openIntent, true)
+        } else if (canUseFullScreenIntentCompat(context)) {
             builder.setFullScreenIntent(openIntent, false)
         }
 
@@ -168,17 +194,64 @@ object ReminderDeliveryEngine {
         }
     }
 
+    fun postCareNudge(
+        context: Context,
+        companionName: String,
+        message: String,
+        avatarPath: String? = null,
+        notificationId: Int = 1800
+    ) {
+        ensureChannels(context)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val avatarBitmap = AvatarImageStorage.loadAvatarBitmap(avatarPath)
+        val personBuilder = Person.Builder().setName(companionName)
+        if (avatarBitmap != null) {
+            personBuilder.setIcon(IconCompat.createWithAdaptiveBitmap(avatarBitmap))
+        }
+        val person = personBuilder.build()
+        val style = NotificationCompat.MessagingStyle(person)
+            .setConversationTitle(companionName)
+            .addMessage(message, System.currentTimeMillis(), person)
+
+        val notif = NotificationCompat.Builder(context, CHANNEL_CARE)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(companionName)
+            .setContentText(message)
+            .setStyle(style)
+            .setContentIntent(openIntent)
+            .setAutoCancel(true)
+            .build()
+
+        runCatching { manager.notify(notificationId, notif) }
+    }
+
     private fun actionPendingIntent(
         context: Context,
         notifId: Int,
         codeOffset: Int,
         action: String,
-        label: String
+        label: String,
+        taskId: String?,
+        placeId: String?,
+        visitId: String?,
+        message: String
     ): PendingIntent {
         val intent = Intent(context, NotificationActionReceiver::class.java).apply {
             this.action = action
             putExtra(EXTRA_NOTIF_ID, notifId)
             putExtra(EXTRA_LABEL, label)
+            putExtra(EXTRA_MESSAGE, message)
+            taskId?.let { putExtra(EXTRA_TASK_ID, it) }
+            placeId?.let { putExtra(EXTRA_PLACE_ID, it) }
+            visitId?.let { putExtra(EXTRA_VISIT_ID, it) }
         }
         return PendingIntent.getBroadcast(
             context,

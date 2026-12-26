@@ -32,7 +32,10 @@ object ReminderPolicyEngine {
         val systemInstruction = buildString {
             append("You are ${input.identity.companionName}, speaking warmly to ${input.identity.userNickname}. ")
             append("Vibe: ${input.identity.vibe}. Language: ${input.identity.languageMode}. ")
-            append("Be concise (1-2 spoken sentences, natural phrasing). ")
+            if (input.identity.customPersonaPrompt.isNotBlank()) {
+                append("Persona notes: ${input.identity.customPersonaPrompt.trim()}. ")
+            }
+            append("Be expressive, natural, and concise (1-2 spoken sentences). ")
             append("Never invent or omit checklist items unless summarizing > 4 items.")
         }
 
